@@ -31,8 +31,12 @@ server`. The arena selection is refreshed for the next arena load.
 lighting live from 0x to 20x. Field beams aim downward with overlapping corner
 coverage. TLAN's live floodlight state controls activation, including dawn/dusk
 hysteresis; its natural sun lights the field during the day and its directional
-night key preserves the working stick shadows at night. Companion's spotlights
-provide illumination without additional scenery shadows.
+night key casts scenery shadows at night. With `stickShadows: true`, sticks use
+a separate constant-strength downward projection matching the base-game realtime
+light. Their native shadow casting is suppressed while this projection is active
+and restored when OPL Arena is disabled or unloaded. Sun direction and floodlight
+intensity do not alter these stick silhouettes. Companion's spotlights provide
+illumination without additional scenery shadows or extra shadow maps.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps

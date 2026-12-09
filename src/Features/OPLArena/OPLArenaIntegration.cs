@@ -1600,8 +1600,8 @@ internal static class TlanSydneyAdapter
             runtimeLights.transform.SetParent(arenaRoot.transform, false);
             bool menuPreview = arenaRoot.GetComponent<SydneyMenuBackdropMarker>() != null;
             _adapterConfig = LoadAdapterConfig();
-            // TLAN's main directional light provides the working stick-shadow
-            // path. Keep scenery shadows tied to it rather than to the masts.
+            // Keep scenery shadows tied to TLAN's main directional light.
+            // Fixed stick shadows are provided independently below.
             bool floodlightShadows = false;
             Light[] nativeFloodlights = menuPreview ? new Light[0] : FindNativeFloodlights(arenaRoot, runtimeLights);
 
@@ -1684,6 +1684,10 @@ internal static class TlanSydneyAdapter
                     panelCookie,
                     _adapterConfig.floodlightFieldIlluminationMultiplier,
                     arenaRoot);
+                if (_adapterConfig.stickShadows)
+                {
+                    runtimeLights.AddComponent<SydneyStickShadows>();
+                }
             }
 
             Debug.Log("[SydneyTLANArena] Created " + (menuPreview ? "lightweight menu floodlight panels" : "4 runtime floodlights at the Sydney lamp-array positions") +
@@ -3025,14 +3029,12 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
 internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
 {
     private const float StatePollInterval = 0.1f;
-    private const float StickScanInterval = 0.5f;
     private const uint FieldIlluminationRenderingLayer = 1u << 2;
     private Light[] _sourceLights;
     private Light[] _fieldLights;
     private float _multiplier;
     private GameObject _arenaRoot;
     private float _nextStatePoll;
-    private float _nextStickScan;
 
     public void Initialize(
         Light[] sourceLights,
@@ -3071,7 +3073,6 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             _fieldLights[i] = light;
         }
 
-        ApplyStickShadowCasters();
         UpdateFieldLights();
         Debug.Log("[SydneyTLANArena] Created " + lightCount +
                   " adjustable floodlight field lights for the ice and rink boards.");
@@ -3089,12 +3090,6 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
         {
             _nextStatePoll = Time.unscaledTime + StatePollInterval;
             UpdateFieldLights();
-        }
-
-        if (Time.unscaledTime >= _nextStickScan)
-        {
-            _nextStickScan = Time.unscaledTime + StickScanInterval;
-            ApplyStickShadowCasters();
         }
     }
 
@@ -3152,39 +3147,13 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             fieldLight.enabled = fieldIntensity > 0.01f;
             fieldLight.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
             // The main directional light (TLAN sun/night key) owns shadows.
-            // Field beams contribute illumination only, keeping the existing
-            // reliable stick shadows and avoiding extra scenery silhouettes.
+            // Field beams contribute illumination only. Fixed stick shadows
+            // are rendered separately by SydneyStickShadows.
             fieldLight.shadows = LightShadows.None;
             fieldLight.shadowStrength = 0f;
         }
     }
 
-    private static void ApplyStickShadowCasters()
-    {
-        Stick[] sticks = UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None);
-        for (int i = 0; i < sticks.Length; i++)
-        {
-            if (sticks[i] == null)
-            {
-                continue;
-            }
-
-            Renderer[] renderers = sticks[i].GetComponentsInChildren<Renderer>(true);
-            for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
-            {
-                Renderer renderer = renderers[rendererIndex];
-                if (renderer == null)
-                {
-                    continue;
-                }
-
-                renderer.renderingLayerMask |= 1u;
-                renderer.renderingLayerMask |= FieldIlluminationRenderingLayer;
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-                renderer.receiveShadows = true;
-            }
-        }
-    }
 }
 
 internal sealed class SydneyIceReflectionContribution : MonoBehaviour
