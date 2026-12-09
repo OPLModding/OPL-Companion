@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using HarmonyLib;
@@ -358,8 +359,13 @@ internal static class TlanSydneyAdapter
             return false;
         }
 
-        if (gameTab.Q<VisualElement>("SydneyTLANArenaOplToggle") != null)
+        VisualElement existingOplToggle = gameTab.Q<VisualElement>("SydneyTLANArenaOplToggle");
+        if (existingOplToggle != null)
+        {
+            VisualElement existingOplRow = FindSettingsRowByLabel(gameTab.contentContainer, "OPL ARENA") ?? existingOplToggle.parent;
+            AddOplArenaFieldIlluminationSlider(gameTab, existingOplRow);
             return true;
+        }
 
         VisualElement silhouetteRow = gameTab.Q<VisualElement>("ShowPuckSilhouetteToggle");
         Toggle silhouetteToggle = silhouetteRow as Toggle ?? silhouetteRow?.Q<Toggle>();
@@ -387,6 +393,7 @@ internal static class TlanSydneyAdapter
             }
 
             rowParent.Insert(rowParent.IndexOf(silhouetteRow), oplRow);
+            AddOplArenaFieldIlluminationSlider(gameTab, oplRow);
             Debug.Log("[SydneyTLANArena] Added OPL ARENA as its own native Game settings row.");
             return true;
         }
@@ -441,8 +448,98 @@ internal static class TlanSydneyAdapter
         }
 
         gameTab.contentContainer.Insert(insertIndex, row);
+        AddOplArenaFieldIlluminationSlider(gameTab, row);
         Debug.Log("[SydneyTLANArena] Added OPL ARENA toggle to Settings > Game.");
         return true;
+    }
+
+    private static void AddOplArenaFieldIlluminationSlider(Tab gameTab, VisualElement anchorRow)
+    {
+        if (gameTab == null || gameTab.contentContainer == null ||
+            gameTab.Q<VisualElement>("SydneyTLANArenaFieldIlluminationRow") != null)
+        {
+            return;
+        }
+
+        VisualElement row = new VisualElement
+        {
+            name = "SydneyTLANArenaFieldIlluminationRow"
+        };
+        if (anchorRow != null)
+        {
+            CopyClassList(anchorRow, row);
+        }
+        row.style.flexDirection = FlexDirection.Row;
+        row.style.justifyContent = Justify.SpaceBetween;
+        row.style.alignItems = Align.Center;
+        row.style.minHeight = 54f;
+        row.style.paddingLeft = 18f;
+        row.style.paddingRight = 18f;
+        row.style.marginBottom = 6f;
+
+        VisualElement textColumn = new VisualElement
+        {
+            style =
+            {
+                flexGrow = 1f
+            }
+        };
+        Label title = new Label("FLOODLIGHT FIELD ILLUMINATION");
+        title.style.fontSize = 16f;
+        Label description = new Label("Adjusts floodlight illumination across the ice and rink boards");
+        description.style.fontSize = 12f;
+        description.style.color = new StyleColor(new Color(0.62f, 0.62f, 0.62f, 1f));
+        textColumn.Add(title);
+        textColumn.Add(description);
+
+        Slider slider = new Slider
+        {
+            name = "SydneyTLANArenaFieldIlluminationSlider",
+            lowValue = 0f,
+            highValue = 3f,
+            value = GetFieldIlluminationMultiplier(),
+            direction = SliderDirection.Horizontal,
+            showInputField = true
+        };
+        slider.style.flexGrow = 1f;
+        slider.style.minWidth = 250f;
+        slider.style.maxWidth = 390f;
+        slider.style.marginLeft = 18f;
+        slider.RegisterCallback<AttachToPanelEvent>(_ => StyleOplArenaSlider(slider));
+        slider.RegisterValueChangedCallback(change =>
+        {
+            float value = Mathf.Clamp(change.newValue, 0f, 3f);
+            slider.SetValueWithoutNotify(value);
+            SetFieldIlluminationMultiplier(value);
+        });
+
+        row.Add(textColumn);
+        row.Add(slider);
+
+        VisualElement parent = anchorRow?.parent ?? gameTab.contentContainer;
+        int insertIndex = parent.IndexOf(anchorRow);
+        if (insertIndex < 0)
+        {
+            insertIndex = parent.childCount - 1;
+        }
+        parent.Insert(Mathf.Clamp(insertIndex + 1, 0, parent.childCount), row);
+    }
+
+    private static void StyleOplArenaSlider(Slider slider)
+    {
+        slider.style.fontSize = 12f;
+        slider.style.overflow = Overflow.Hidden;
+        VisualElement tracker = slider.Q<VisualElement>(className: "unity-base-slider__tracker");
+        if (tracker != null)
+        {
+            tracker.style.backgroundColor = new StyleColor(new Color(0.18f, 0.18f, 0.18f, 1f));
+        }
+    }
+
+    private static float GetFieldIlluminationMultiplier()
+    {
+        _adapterConfig ??= LoadAdapterConfig();
+        return Mathf.Clamp(_adapterConfig.floodlightFieldIlluminationMultiplier, 0f, 3f);
     }
 
     private static VisualElement FindSettingsRowByLabel(VisualElement root, string labelText)
@@ -542,6 +639,30 @@ internal static class TlanSydneyAdapter
         // Settings changes are one of the few times a locker-room preview needs
         // refreshing. Schedule that single refresh instead of relying on Update.
         TlanSydneyBootstrap.RequestRefresh();
+    }
+
+    private static void SetFieldIlluminationMultiplier(float multiplier)
+    {
+        _adapterConfig ??= LoadAdapterConfig();
+        float clamped = Mathf.Clamp(multiplier, 0f, 3f);
+        if (Mathf.Abs(_adapterConfig.floodlightFieldIlluminationMultiplier - clamped) < 0.001f)
+        {
+            return;
+        }
+
+        _adapterConfig.floodlightFieldIlluminationMultiplier = clamped;
+        SaveAdapterConfig(_adapterConfig);
+
+        SydneyFloodlightFieldIllumination[] controllers = UnityEngine.Object.FindObjectsByType<SydneyFloodlightFieldIllumination>(FindObjectsSortMode.None);
+        for (int i = 0; i < controllers.Length; i++)
+        {
+            if (controllers[i] != null)
+            {
+                controllers[i].SetMultiplier(clamped);
+            }
+        }
+
+        Debug.Log("[SydneyTLANArena] Floodlight field illumination multiplier set to " + clamped.ToString("0.##") + "x.");
     }
 
     private static void AddOplArenaChangeChatMessage()
@@ -1534,8 +1655,14 @@ internal static class TlanSydneyAdapter
 
             if (!menuPreview)
             {
-                SydneyIceReflectionContribution reflectionContribution = runtimeLights.AddComponent<SydneyIceReflectionContribution>();
-                reflectionContribution.Initialize(runtimeLightComponents, _adapterConfig.floodlightIntensityMax, _adapterConfig.floodlightReflectionMultiplier);
+                SydneyFloodlightFieldIllumination fieldIllumination = runtimeLights.AddComponent<SydneyFloodlightFieldIllumination>();
+                fieldIllumination.Initialize(
+                    runtimeLightComponents,
+                    positions,
+                    directions,
+                    panelCookie,
+                    _adapterConfig.floodlightFieldIlluminationMultiplier,
+                    _adapterConfig.stickShadows);
             }
 
             Debug.Log("[SydneyTLANArena] Created " + (menuPreview ? "lightweight menu floodlight panels" : "4 runtime floodlights at the Sydney lamp-array positions") +
@@ -1719,17 +1846,13 @@ internal static class TlanSydneyAdapter
             }
 
             SydneyAdapterConfig config = _adapterConfig ?? LoadAdapterConfig();
-            if (!config.iceReflectionFilter)
-            {
-                arenaRoot.AddComponent<SydneyIceReflectionFilterMarker>();
-                Debug.Log("[SydneyTLANArena] Ice reflection filter is disabled in SydneyTLANArena.json.");
-                return;
-            }
+            bool tuneIceMaterials = config.iceReflectionFilter;
 
             Renderer[] renderers = arenaRoot.GetComponentsInChildren<Renderer>(true);
             int tunedRenderers = 0;
             int tunedMaterials = 0;
             const uint floodlightRenderingLayer = 1u << 1;
+            const uint fieldIlluminationRenderingLayer = 1u << 2;
             for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
             {
                 Renderer renderer = renderers[rendererIndex];
@@ -1739,18 +1862,16 @@ internal static class TlanSydneyAdapter
                 }
 
                 bool iceRenderer = LooksLikeIce(renderer);
+                bool fieldSurfaceRenderer = LooksLikeFieldSurface(renderer);
                 uint renderingLayerMask = renderer.renderingLayerMask;
                 if (renderingLayerMask == 0u)
                 {
                     renderingLayerMask = 1u;
                 }
-                if (iceRenderer)
+                if (fieldSurfaceRenderer)
                 {
                     renderingLayerMask &= ~floodlightRenderingLayer;
-                    if (renderingLayerMask == 0u)
-                    {
-                        renderingLayerMask = 1u;
-                    }
+                    renderingLayerMask |= fieldIlluminationRenderingLayer;
                 }
                 else
                 {
@@ -1758,7 +1879,7 @@ internal static class TlanSydneyAdapter
                 }
                 renderer.renderingLayerMask = renderingLayerMask;
 
-                if (!iceRenderer)
+                if (!iceRenderer || !tuneIceMaterials)
                 {
                     continue;
                 }
@@ -1805,7 +1926,8 @@ internal static class TlanSydneyAdapter
 
             arenaRoot.AddComponent<SydneyIceReflectionFilterMarker>();
             Debug.Log("[SydneyTLANArena] Ice reflection filter applied to " + tunedRenderers +
-                      " renderer(s) and " + tunedMaterials + " material(s): floodlights excluded from the ice rendering layer; rectangular reflection contribution retained.");
+                      " ice renderer(s) and " + tunedMaterials + " material(s); field surfaces use the adjustable floodlight illumination layer." +
+                      (tuneIceMaterials ? string.Empty : " Ice material tuning is disabled in SydneyTLANArena.json."));
         }
         catch (Exception ex)
         {
@@ -1945,6 +2067,34 @@ internal static class TlanSydneyAdapter
                size.y < 3f && centre.y > -2f && centre.y < 4f;
     }
 
+    private static bool LooksLikeFieldSurface(Renderer renderer)
+    {
+        if (renderer == null || LooksLikeIce(renderer))
+        {
+            return true;
+        }
+
+        string objectName = renderer.gameObject.name;
+        string materialName = string.Empty;
+        Material[] materials = renderer.sharedMaterials;
+        for (int i = 0; i < materials.Length; i++)
+        {
+            if (materials[i] != null)
+            {
+                materialName += " " + materials[i].name;
+            }
+        }
+
+        string combined = (objectName + " " + materialName).ToLowerInvariant();
+        return combined.IndexOf("board", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("dasher", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("kickplate", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("rink wall", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("rinkwall", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("barrier glass", StringComparison.Ordinal) >= 0 ||
+               combined.IndexOf("plexi", StringComparison.Ordinal) >= 0;
+    }
+
     private static SydneyAdapterConfig LoadAdapterConfig()
     {
         SydneyAdapterConfig config = new SydneyAdapterConfig();
@@ -1965,6 +2115,10 @@ internal static class TlanSydneyAdapter
                     {
                         loaded.stickShadows = true;
                     }
+                    if (json.IndexOf("\"floodlightFieldIlluminationMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        loaded.floodlightFieldIlluminationMultiplier = 1.5f;
+                    }
                     config = loaded;
                 }
             }
@@ -1975,8 +2129,9 @@ internal static class TlanSydneyAdapter
         }
 
         config.floodlightIntensityMultiplier = Mathf.Clamp(config.floodlightIntensityMultiplier, 1f, 5f);
-        config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 2500f);
+        config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 350f);
         config.floodlightEmissionMultiplier = Mathf.Clamp(config.floodlightEmissionMultiplier, 0.1f, 10f);
+        config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 3f);
         if (config.floodlightReflectionMultiplier < 0f)
         {
             config.floodlightReflectionMultiplier = 1f;
@@ -2007,6 +2162,9 @@ internal static class TlanSydneyAdapter
             }
             using var value = System.Text.Json.JsonDocument.Parse(config.oplArenaEnabled ? "true" : "false");
             settings["oplArenaEnabled"] = value.RootElement.Clone();
+            using var fieldIlluminationValue = System.Text.Json.JsonDocument.Parse(
+                config.floodlightFieldIlluminationMultiplier.ToString("0.###", CultureInfo.InvariantCulture));
+            settings["floodlightFieldIlluminationMultiplier"] = fieldIlluminationValue.RootElement.Clone();
             File.WriteAllText(configPath, System.Text.Json.JsonSerializer.Serialize(settings,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
@@ -2247,6 +2405,7 @@ internal static class TlanSydneyAdapter
         var settings = CompanionUI.View<UISettings>()?.View;
         (settings?.Q<VisualElement>("SydneyTLANArenaOplToggleRow") ??
             settings?.Q<VisualElement>("SydneyTLANArenaOplToggle"))?.RemoveFromHierarchy();
+        settings?.Q<VisualElement>("SydneyTLANArenaFieldIlluminationRow")?.RemoveFromHierarchy();
         _settingsToggleAdded = false;
         _settingsPatchInstalled = false;
 
@@ -2262,13 +2421,14 @@ internal sealed class SydneyAdapterConfig
 {
     public bool oplArenaEnabled = true;
     public float floodlightIntensityMultiplier = 5f;
-    public float floodlightIntensityMax = 2500f;
+    public float floodlightIntensityMax = 350f;
     public float floodlightEmissionMultiplier = 3f;
     public float floodlightReflectionMultiplier = 1f;
     // Keep the Sydney runtime lights shadow-capable by default so stick
     // shadows match the base game's persistent arena presentation.
     public bool floodlightShadows = true;
     public bool stickShadows = true;
+    public float floodlightFieldIlluminationMultiplier = 1.5f;
     public float goalSirenIntensityMultiplier = 6f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
@@ -2337,7 +2497,7 @@ internal sealed class TlanMenuRenderConfig
 
         float baseIntensity = Mathf.Max(0f, floodlightIntensity);
         float multiplier = adapterConfig == null ? 1f : Mathf.Max(0f, adapterConfig.floodlightIntensityMultiplier);
-        float maximum = adapterConfig == null ? 2500f : Mathf.Max(1f, adapterConfig.floodlightIntensityMax);
+        float maximum = adapterConfig == null ? 350f : Mathf.Max(1f, adapterConfig.floodlightIntensityMax);
         return Mathf.Clamp(baseIntensity * multiplier, 0f, maximum);
     }
 }
@@ -2462,7 +2622,7 @@ internal sealed class SydneyMenuBakedReflection : MonoBehaviour
         _maskTexture.SetPixels(pixels);
         _maskTexture.Apply(false, true);
 
-        float normalizedIntensity = Mathf.Clamp01(intensity / 2000f);
+        float normalizedIntensity = Mathf.Clamp01(intensity / 350f);
         float strength = Mathf.Lerp(0.05f, 1.25f, normalizedIntensity) * Mathf.Clamp(reflectionMultiplier, 0f, 5f) * 0.65f;
         Color colour = new Color(reflectionColour.r * strength, reflectionColour.g * strength, reflectionColour.b * strength, 1f);
         _material = new Material(shader)
@@ -2831,6 +2991,155 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
                Mathf.Abs(left.g - right.g) < 0.001f &&
                Mathf.Abs(left.b - right.b) < 0.001f &&
                Mathf.Abs(left.a - right.a) < 0.001f;
+    }
+}
+
+internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
+{
+    private const float StatePollInterval = 0.1f;
+    private const float StickScanInterval = 0.5f;
+    private const uint FieldIlluminationRenderingLayer = 1u << 2;
+    private Light[] _sourceLights;
+    private Light[] _fieldLights;
+    private float _multiplier;
+    private bool _stickShadows;
+    private float _nextStatePoll;
+    private float _nextStickScan;
+
+    public void Initialize(
+        Light[] sourceLights,
+        Vector3[] positions,
+        Vector3[] directions,
+        Texture2D cookie,
+        float multiplier,
+        bool stickShadows)
+    {
+        _sourceLights = sourceLights ?? new Light[0];
+        _multiplier = Mathf.Clamp(multiplier, 0f, 3f);
+        _stickShadows = stickShadows;
+        int lightCount = positions == null ? 0 : positions.Length;
+        _fieldLights = new Light[lightCount];
+        for (int i = 0; i < lightCount; i++)
+        {
+            GameObject lightRoot = new GameObject("SydneyFieldFloodlight_" + i);
+            lightRoot.transform.SetParent(transform, false);
+            lightRoot.transform.localPosition = positions[i];
+            Vector3 direction = directions != null && i < directions.Length
+                ? directions[i]
+                : Vector3.down;
+            lightRoot.transform.localRotation = Quaternion.LookRotation(direction, Vector3.up);
+
+            Light light = lightRoot.AddComponent<Light>();
+            light.type = LightType.Spot;
+            light.range = 220f;
+            light.spotAngle = 95f;
+            light.innerSpotAngle = 55f;
+            light.cookie = cookie;
+            light.cullingMask = ~0;
+            light.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
+            light.renderMode = LightRenderMode.Auto;
+            light.enabled = false;
+            _fieldLights[i] = light;
+        }
+
+        ApplyStickShadowCasters();
+        UpdateFieldLights();
+        Debug.Log("[SydneyTLANArena] Created " + lightCount +
+                  " adjustable floodlight field lights for the ice and rink boards.");
+    }
+
+    public void SetMultiplier(float multiplier)
+    {
+        _multiplier = Mathf.Clamp(multiplier, 0f, 3f);
+        _nextStatePoll = 0f;
+    }
+
+    private void LateUpdate()
+    {
+        if (Time.unscaledTime >= _nextStatePoll)
+        {
+            _nextStatePoll = Time.unscaledTime + StatePollInterval;
+            UpdateFieldLights();
+        }
+
+        if (Time.unscaledTime >= _nextStickScan)
+        {
+            _nextStickScan = Time.unscaledTime + StickScanInterval;
+            ApplyStickShadowCasters();
+        }
+    }
+
+    private void UpdateFieldLights()
+    {
+        if (_fieldLights == null)
+        {
+            return;
+        }
+
+        bool sourceOn = false;
+        float sourceIntensity = 0f;
+        Color sourceColour = Color.white;
+        for (int i = 0; i < _sourceLights.Length; i++)
+        {
+            Light source = _sourceLights[i];
+            if (source == null || !source.enabled || source.intensity <= 0.01f)
+            {
+                continue;
+            }
+
+            sourceOn = true;
+            if (source.intensity > sourceIntensity)
+            {
+                sourceIntensity = source.intensity;
+                sourceColour = source.color;
+            }
+        }
+
+        float fieldIntensity = sourceOn ? sourceIntensity * _multiplier : 0f;
+        for (int i = 0; i < _fieldLights.Length; i++)
+        {
+            Light fieldLight = _fieldLights[i];
+            if (fieldLight == null)
+            {
+                continue;
+            }
+
+            fieldLight.intensity = fieldIntensity;
+            fieldLight.color = sourceColour;
+            fieldLight.enabled = fieldIntensity > 0.01f;
+            fieldLight.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
+            fieldLight.shadows = _stickShadows ? LightShadows.Soft : LightShadows.None;
+            fieldLight.shadowStrength = _stickShadows ? 0.85f : 0f;
+            fieldLight.shadowBias = _stickShadows ? 0.03f : 0f;
+            fieldLight.shadowNormalBias = _stickShadows ? 0.4f : 0f;
+            fieldLight.shadowNearPlane = _stickShadows ? 0.5f : 0.1f;
+        }
+    }
+
+    private static void ApplyStickShadowCasters()
+    {
+        Stick[] sticks = UnityEngine.Object.FindObjectsByType<Stick>(FindObjectsSortMode.None);
+        for (int i = 0; i < sticks.Length; i++)
+        {
+            if (sticks[i] == null)
+            {
+                continue;
+            }
+
+            Renderer[] renderers = sticks[i].GetComponentsInChildren<Renderer>(true);
+            for (int rendererIndex = 0; rendererIndex < renderers.Length; rendererIndex++)
+            {
+                Renderer renderer = renderers[rendererIndex];
+                if (renderer == null)
+                {
+                    continue;
+                }
+
+                renderer.renderingLayerMask |= FieldIlluminationRenderingLayer;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                renderer.receiveShadows = true;
+            }
+        }
     }
 }
 
