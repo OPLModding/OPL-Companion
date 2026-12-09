@@ -2835,7 +2835,10 @@ internal sealed class SydneyIceReflectionContribution : MonoBehaviour
     private const float IceHalfLength = 42f;
     private const float CookieHalfWidth = 0.82f;
     private const float CookieHalfHeight = 0.61f;
-    private const float CookieFeather = 0.025f;
+    // A wider edge keeps the custom ice contribution from reading as a hard
+    // rectangular patch when the actual floodlights are excluded from the ice
+    // rendering layer.
+    private const float CookieFeather = 0.075f;
     private Light[] _lights;
     private float _maximumIntensity;
     private float _reflectionMultiplier;
@@ -2896,7 +2899,10 @@ internal sealed class SydneyIceReflectionContribution : MonoBehaviour
         }
 
         float normalizedIntensity = Mathf.Clamp01(intensity / _maximumIntensity);
-        float strength = on ? Mathf.Lerp(0.08f, 1.5f, normalizedIntensity) * _reflectionMultiplier : 0f;
+        float nightLightCurve = Mathf.SmoothStep(0f, 1f, normalizedIntensity);
+        // Keep the ice visibly lit at night without tying its brightness to
+        // the very high HDR values used by the physical spotlights.
+        float strength = on ? Mathf.Lerp(0.04f, 2f, nightLightCurve) * _reflectionMultiplier : 0f;
         ApplyReflectionColour(new Color(colour.r * strength, colour.g * strength, colour.b * strength, 1f));
     }
 
@@ -3299,11 +3305,16 @@ internal sealed class SydneyLampGlow : MonoBehaviour
         if (_glowMaterial.HasProperty("_EmissionColor"))
         {
             float normalizedIntensity = Mathf.Clamp01(intensity / _maximumIntensity);
-            float scale = on ? Mathf.Lerp(3f, 18f, normalizedIntensity) * _emissionMultiplier : 0f;
+            float nightLightCurve = Mathf.SmoothStep(0f, 1f, normalizedIntensity);
+            // The lamp mesh should read as a hot fixture, not as a second
+            // light source. The previous 3..18 HDR range, multiplied by the
+            // default 3x slider, overwhelmed scene bloom and produced
+            // oversized glowing balls around the lamps.
+            float scale = on ? Mathf.Lerp(0f, 1.5f, nightLightCurve) * _emissionMultiplier : 0f;
             _glowMaterial.SetColor("_EmissionColor", new Color(colour.r * scale, colour.g * scale, colour.b * scale, 1f));
         }
 
-        float baseScale = on ? Mathf.Lerp(0.25f, 0.6f, Mathf.Clamp01(intensity / _maximumIntensity)) : 0f;
+        float baseScale = on ? Mathf.Lerp(0.03f, 0.28f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(intensity / _maximumIntensity))) : 0f;
         if (_glowMaterial.HasProperty("_BaseColor"))
         {
             _glowMaterial.SetColor("_BaseColor", on
@@ -3319,7 +3330,11 @@ internal sealed class SydneyLampGlow : MonoBehaviour
 
         if (_panelOverlayMaterial != null)
         {
-            float panelScale = on ? Mathf.Lerp(8f, 30f, Mathf.Clamp01(intensity / _maximumIntensity)) * _emissionMultiplier : 0f;
+            float normalizedIntensity = Mathf.Clamp01(intensity / _maximumIntensity);
+            float nightLightCurve = Mathf.SmoothStep(0f, 1f, normalizedIntensity);
+            // Keep the measured panel shape, but let it build from zero and
+            // stay below the bloom level that caused the spherical halo.
+            float panelScale = on ? Mathf.Lerp(0f, 2.25f, nightLightCurve) * _emissionMultiplier : 0f;
             Color panelColour = on
                 ? new Color(colour.r * panelScale, colour.g * panelScale, colour.b * panelScale, 1f)
                 : Color.black;
@@ -3390,6 +3405,18 @@ internal sealed class SydneyLampGlow : MonoBehaviour
         if (_panelOverlayMaterial.HasProperty("_Surface"))
         {
             _panelOverlayMaterial.SetFloat("_Surface", 1f);
+        }
+        if (_panelOverlayMaterial.HasProperty("_Blend"))
+        {
+            _panelOverlayMaterial.SetFloat("_Blend", 2f);
+        }
+        if (_panelOverlayMaterial.HasProperty("_SrcBlend"))
+        {
+            _panelOverlayMaterial.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
+        }
+        if (_panelOverlayMaterial.HasProperty("_DstBlend"))
+        {
+            _panelOverlayMaterial.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.One);
         }
         if (_panelOverlayMaterial.HasProperty("_ZWrite"))
         {
