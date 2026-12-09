@@ -591,7 +591,10 @@ internal static class TlanSydneyAdapter
         for (int i = 0; i < renderers.Length; i++)
         {
             Renderer renderer = renderers[i];
-            if (renderer == null || IsMenuPlayerRenderer(renderer, players, sticks) || IsMenuIceRenderer(renderer))
+            // PanelRenderer is itself a Unity Renderer and draws Puck's entire
+            // UI Toolkit panel, including the main-menu buttons. It must stay
+            // enabled while the arena backdrop is being swapped.
+            if (renderer == null || renderer is PanelRenderer || IsMenuPlayerRenderer(renderer, players, sticks) || IsMenuIceRenderer(renderer))
             {
                 continue;
             }
