@@ -5,6 +5,7 @@
     "floodlightEmissionMultiplier": 3.0,
     "floodlightReflectionMultiplier": 1.0,
     "floodlightShadows": true,
+    "stickShadows": true,
     "goalSirenIntensityMultiplier": 6.0,
     "iceReflectionFilter": true,
     "overheadNettingEnabled": false

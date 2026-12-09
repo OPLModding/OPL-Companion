@@ -1458,7 +1458,8 @@ internal static class TlanSydneyAdapter
             runtimeLights.transform.SetParent(arenaRoot.transform, false);
             bool menuPreview = arenaRoot.GetComponent<SydneyMenuBackdropMarker>() != null;
             _adapterConfig = LoadAdapterConfig();
-            bool floodlightShadows = !menuPreview && _adapterConfig.floodlightShadows;
+            bool stickShadows = !menuPreview && _adapterConfig.stickShadows;
+            bool floodlightShadows = !menuPreview && (_adapterConfig.floodlightShadows || stickShadows);
             Light[] nativeFloodlights = menuPreview ? new Light[0] : FindNativeFloodlights(arenaRoot, runtimeLights);
 
             ResolveFloodlightTransforms(arenaRoot, nativeFloodlights, out Vector3[] positions, out Vector3[] directions);
@@ -1960,6 +1961,10 @@ internal static class TlanSydneyAdapter
                     {
                         loaded.oplArenaEnabled = true;
                     }
+                    if (json.IndexOf("\"stickShadows\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        loaded.stickShadows = true;
+                    }
                     config = loaded;
                 }
             }
@@ -2263,6 +2268,7 @@ internal sealed class SydneyAdapterConfig
     // Keep the Sydney runtime lights shadow-capable by default so stick
     // shadows match the base game's persistent arena presentation.
     public bool floodlightShadows = true;
+    public bool stickShadows = true;
     public float goalSirenIntensityMultiplier = 6f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
