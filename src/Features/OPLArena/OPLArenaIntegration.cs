@@ -496,7 +496,7 @@ internal static class TlanSydneyAdapter
         {
             name = "SydneyTLANArenaFieldIlluminationSlider",
             lowValue = 0f,
-            highValue = 3f,
+            highValue = 10f,
             value = GetFieldIlluminationMultiplier(),
             direction = SliderDirection.Horizontal,
             showInputField = true
@@ -508,7 +508,7 @@ internal static class TlanSydneyAdapter
         slider.RegisterCallback<AttachToPanelEvent>(_ => StyleOplArenaSlider(slider));
         slider.RegisterValueChangedCallback(change =>
         {
-            float value = Mathf.Clamp(change.newValue, 0f, 3f);
+            float value = Mathf.Clamp(change.newValue, 0f, 10f);
             slider.SetValueWithoutNotify(value);
             SetFieldIlluminationMultiplier(value);
         });
@@ -539,7 +539,7 @@ internal static class TlanSydneyAdapter
     private static float GetFieldIlluminationMultiplier()
     {
         _adapterConfig ??= LoadAdapterConfig();
-        return Mathf.Clamp(_adapterConfig.floodlightFieldIlluminationMultiplier, 0f, 3f);
+        return Mathf.Clamp(_adapterConfig.floodlightFieldIlluminationMultiplier, 0f, 10f);
     }
 
     private static VisualElement FindSettingsRowByLabel(VisualElement root, string labelText)
@@ -644,7 +644,7 @@ internal static class TlanSydneyAdapter
     private static void SetFieldIlluminationMultiplier(float multiplier)
     {
         _adapterConfig ??= LoadAdapterConfig();
-        float clamped = Mathf.Clamp(multiplier, 0f, 3f);
+        float clamped = Mathf.Clamp(multiplier, 0f, 10f);
         if (Mathf.Abs(_adapterConfig.floodlightFieldIlluminationMultiplier - clamped) < 0.001f)
         {
             return;
@@ -2119,6 +2119,15 @@ internal static class TlanSydneyAdapter
                     {
                         loaded.floodlightFieldIlluminationMultiplier = 1.5f;
                     }
+                    if (json.IndexOf("\"floodlightIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        // Versions before the 500-equivalent mapping used a
+                        // 5x multiplier and a 350 cap, which caused the TLAN
+                        // intensity control to hit the cap prematurely.
+                        loaded.floodlightIntensityMultiplier = 1f;
+                        loaded.floodlightIntensityMax = 500f;
+                        loaded.floodlightIntensityScaleVersion = 2;
+                    }
                     config = loaded;
                 }
             }
@@ -2129,9 +2138,10 @@ internal static class TlanSydneyAdapter
         }
 
         config.floodlightIntensityMultiplier = Mathf.Clamp(config.floodlightIntensityMultiplier, 1f, 5f);
-        config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 350f);
+        config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 500f);
         config.floodlightEmissionMultiplier = Mathf.Clamp(config.floodlightEmissionMultiplier, 0.1f, 10f);
-        config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 3f);
+        config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 10f);
+        config.floodlightIntensityScaleVersion = 2;
         if (config.floodlightReflectionMultiplier < 0f)
         {
             config.floodlightReflectionMultiplier = 1f;
@@ -2165,6 +2175,8 @@ internal static class TlanSydneyAdapter
             using var fieldIlluminationValue = System.Text.Json.JsonDocument.Parse(
                 config.floodlightFieldIlluminationMultiplier.ToString("0.###", CultureInfo.InvariantCulture));
             settings["floodlightFieldIlluminationMultiplier"] = fieldIlluminationValue.RootElement.Clone();
+            using var intensityScaleVersionValue = System.Text.Json.JsonDocument.Parse(config.floodlightIntensityScaleVersion.ToString(CultureInfo.InvariantCulture));
+            settings["floodlightIntensityScaleVersion"] = intensityScaleVersionValue.RootElement.Clone();
             File.WriteAllText(configPath, System.Text.Json.JsonSerializer.Serialize(settings,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
@@ -2420,8 +2432,8 @@ internal static class TlanSydneyAdapter
 internal sealed class SydneyAdapterConfig
 {
     public bool oplArenaEnabled = true;
-    public float floodlightIntensityMultiplier = 5f;
-    public float floodlightIntensityMax = 350f;
+    public float floodlightIntensityMultiplier = 1f;
+    public float floodlightIntensityMax = 500f;
     public float floodlightEmissionMultiplier = 3f;
     public float floodlightReflectionMultiplier = 1f;
     // Keep the Sydney runtime lights shadow-capable by default so stick
@@ -2429,6 +2441,7 @@ internal sealed class SydneyAdapterConfig
     public bool floodlightShadows = true;
     public bool stickShadows = true;
     public float floodlightFieldIlluminationMultiplier = 1.5f;
+    public int floodlightIntensityScaleVersion = 2;
     public float goalSirenIntensityMultiplier = 6f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
@@ -2497,7 +2510,7 @@ internal sealed class TlanMenuRenderConfig
 
         float baseIntensity = Mathf.Max(0f, floodlightIntensity);
         float multiplier = adapterConfig == null ? 1f : Mathf.Max(0f, adapterConfig.floodlightIntensityMultiplier);
-        float maximum = adapterConfig == null ? 350f : Mathf.Max(1f, adapterConfig.floodlightIntensityMax);
+        float maximum = adapterConfig == null ? 500f : Mathf.Max(1f, adapterConfig.floodlightIntensityMax);
         return Mathf.Clamp(baseIntensity * multiplier, 0f, maximum);
     }
 }
@@ -2622,7 +2635,7 @@ internal sealed class SydneyMenuBakedReflection : MonoBehaviour
         _maskTexture.SetPixels(pixels);
         _maskTexture.Apply(false, true);
 
-        float normalizedIntensity = Mathf.Clamp01(intensity / 350f);
+        float normalizedIntensity = Mathf.Clamp01(intensity / 500f);
         float strength = Mathf.Lerp(0.05f, 1.25f, normalizedIntensity) * Mathf.Clamp(reflectionMultiplier, 0f, 5f) * 0.65f;
         Color colour = new Color(reflectionColour.r * strength, reflectionColour.g * strength, reflectionColour.b * strength, 1f);
         _material = new Material(shader)
@@ -3015,7 +3028,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
         bool stickShadows)
     {
         _sourceLights = sourceLights ?? new Light[0];
-        _multiplier = Mathf.Clamp(multiplier, 0f, 3f);
+        _multiplier = Mathf.Clamp(multiplier, 0f, 10f);
         _stickShadows = stickShadows;
         int lightCount = positions == null ? 0 : positions.Length;
         _fieldLights = new Light[lightCount];
@@ -3050,7 +3063,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
 
     public void SetMultiplier(float multiplier)
     {
-        _multiplier = Mathf.Clamp(multiplier, 0f, 3f);
+        _multiplier = Mathf.Clamp(multiplier, 0f, 10f);
         _nextStatePoll = 0f;
     }
 
