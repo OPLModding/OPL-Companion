@@ -15,7 +15,15 @@ internal static class SettingsPresetRuntime
     private const string KindFloat = "float";
     private const string KindString = "string";
     private const string KindEnum = "enum";
-    private const string CompetitiveSkatingPluginTypeName = "PuckCompetitiveSkating.SkatingPlugin";
+    private static Type? ActiveSkatingType()
+    {
+        SkatingPlugins.Refresh();
+        return SkatingPlugins.LocalType;
+    }
+
+    private static string PreferenceKey(Type? type, CompetitiveSkatingKeyBindDefinition binding) =>
+        type?.FullName == "OPLSkating.Plugin" ? "OPLSkating_" + binding.FieldName : binding.Key;
+
     private const string CompetitiveSkatingUiTypeName = "PuckCompetitiveSkating.CompSkatingUI";
 
     private static readonly BindingFlags PublicStaticFlags = BindingFlags.Public | BindingFlags.Static;
@@ -218,7 +226,7 @@ internal static class SettingsPresetRuntime
 
     public static bool IsCompetitiveSkatingLoaded()
     {
-        return FindType(CompetitiveSkatingPluginTypeName) != null;
+        return ActiveSkatingType() != null;
     }
 
     public static bool HasStoredCompetitiveSkatingKeyBinds()
@@ -313,7 +321,7 @@ internal static class SettingsPresetRuntime
 
     private static void CaptureCompetitiveSkatingKeyBinds(SettingsPreset preset)
     {
-        Type? pluginType = FindType(CompetitiveSkatingPluginTypeName);
+        Type? pluginType = ActiveSkatingType();
         foreach (CompetitiveSkatingKeyBindDefinition binding in CompetitiveSkatingKeyBinds)
         {
             if (pluginType == null && !PlayerPrefs.HasKey(binding.Key)) continue;
@@ -434,12 +442,12 @@ internal static class SettingsPresetRuntime
 
     private static void ApplyCompetitiveSkatingKeyBinds(SettingsPreset preset, SettingsPresetApplyResult result)
     {
-        Type? pluginType = FindType(CompetitiveSkatingPluginTypeName);
+        Type? pluginType = ActiveSkatingType();
+        if (pluginType == null) return;
         bool appliedAny = false;
 
         foreach (CompetitiveSkatingKeyBindDefinition binding in CompetitiveSkatingKeyBinds)
         {
-            if (pluginType == null && !PlayerPrefs.HasKey(binding.Key)) continue;
             if (!preset.CompetitiveSkatingKeyBinds.TryGetValue(binding.Key, out SettingsPresetPlayerPref? storedValue))
             {
                 continue;
@@ -448,7 +456,7 @@ internal static class SettingsPresetRuntime
             try
             {
                 string value = storedValue.Value ?? binding.DefaultBinding;
-                PlayerPrefs.SetString(binding.Key, value);
+                PlayerPrefs.SetString(PreferenceKey(pluginType, binding), value);
                 TrySetCompetitiveSkatingBindingField(pluginType, binding, value, result);
                 result.CompetitiveSkatingKeyBindsApplied++;
                 appliedAny = true;
@@ -466,7 +474,7 @@ internal static class SettingsPresetRuntime
 
         PlayerPrefs.Save();
         TryRefreshCompetitiveSkatingBindings(pluginType);
-        TryRefreshCompetitiveSkatingSettingsMenu(preset);
+        TryRefreshCompetitiveSkatingSettingsMenu(preset, pluginType);
     }
 
     private static void ApplyExtraUiOptions(SettingsPreset preset, SettingsPresetApplyResult result)
@@ -606,7 +614,7 @@ internal static class SettingsPresetRuntime
             Plugin.LogError($"Failed to read Competitive Skating keybind '{binding.Key}': {exception.GetBaseException().Message}");
         }
 
-        return PlayerPrefs.GetString(binding.Key, binding.DefaultBinding);
+        return PlayerPrefs.GetString(PreferenceKey(pluginType, binding), binding.DefaultBinding);
     }
 
     private static void TrySetCompetitiveSkatingBindingField(
@@ -634,7 +642,6 @@ internal static class SettingsPresetRuntime
     {
         try
         {
-            pluginType ??= FindType(CompetitiveSkatingPluginTypeName);
             MethodInfo? method = pluginType?.GetMethod("RefreshBindings", AnyStaticFlags);
             method?.Invoke(null, Array.Empty<object?>());
         }
@@ -644,11 +651,12 @@ internal static class SettingsPresetRuntime
         }
     }
 
-    private static void TryRefreshCompetitiveSkatingSettingsMenu(SettingsPreset preset)
+    private static void TryRefreshCompetitiveSkatingSettingsMenu(SettingsPreset preset, Type? pluginType)
     {
         try
         {
-            Type? uiType = FindType(CompetitiveSkatingUiTypeName);
+            Type? uiType = pluginType?.Assembly.GetType(pluginType.FullName == "OPLSkating.Plugin"
+                ? "OPLSkating.CompSkatingUI" : CompetitiveSkatingUiTypeName);
             FieldInfo? keybindsContentField = uiType?.GetField("_keybindsContent", AnyStaticFlags);
             VisualElement? keybindsContent = keybindsContentField?.GetValue(null) as VisualElement;
             if (keybindsContent == null)

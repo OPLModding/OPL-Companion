@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Reflection;
 using Unity.Netcode;
 using UnityEngine;
@@ -11,8 +9,6 @@ namespace OPLServerBanners;
 
 internal static class CompetitiveSkatingConfigRuntime
 {
-    private const string CompetitiveSkatingTypeName = "PuckCompetitiveSkating.SkatingPlugin";
-
     private static readonly BindingFlags PublicStaticFlags = BindingFlags.Public | BindingFlags.Static;
     private static readonly BindingFlags PublicInstanceFlags = BindingFlags.Public | BindingFlags.Instance;
     private static readonly BindingFlags InstanceFieldFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -24,8 +20,6 @@ internal static class CompetitiveSkatingConfigRuntime
     private static readonly Dictionary<string, FieldInfo> PlayerBodyTackleFields = new Dictionary<string, FieldInfo>(StringComparer.Ordinal);
 
     private static Type? skatingPluginType;
-    private static ConcurrentQueue<Assembly>? pendingAssemblies;
-    private static AssemblyLoadEventHandler? assemblyLoaded;
     private static Dictionary<string, FieldInfo>? boundRuntimeFields;
     private static IReadOnlyList<CompetitiveSkatingSettingDefinition>? activeSettingDefinitions;
     private static Dictionary<string, CompetitiveSkatingSettingDefinition>? activeDefinitionMap;
@@ -38,7 +32,6 @@ internal static class CompetitiveSkatingConfigRuntime
 
     public static void Reset()
     {
-        StopWatchingAssemblies();
         skatingPluginType = null;
         boundRuntimeFields = null;
         activeSettingDefinitions = null;
@@ -55,7 +48,7 @@ internal static class CompetitiveSkatingConfigRuntime
             CompetitiveSkatingCompatibilityProfile.Legacy.ToString(),
             StringComparison.Ordinal)
             ? CompetitiveSkatingCompatibilityProfile.Legacy
-            : CompetitiveSkatingCompatibilityProfile.V1041;
+            : profileName == SkatingPlugins.Opl ? CompetitiveSkatingCompatibilityProfile.Opl : CompetitiveSkatingCompatibilityProfile.V1041;
 
         if (activeProfile == profile && activeSettingDefinitions != null)
         {
@@ -66,50 +59,13 @@ internal static class CompetitiveSkatingConfigRuntime
         return true;
     }
 
+    // Pak compatibility extensions can narrow their own profile for older standalone builds.
+    internal static readonly IReadOnlyList<CompetitiveSkatingSettingDefinition> OplDefinitions = BuildV1041Definitions();
+
     public static bool IsPluginLoaded()
     {
-        if (skatingPluginType != null)
-            return true;
-
-        if (pendingAssemblies == null)
-        {
-            // Subscribe before taking the snapshot so a concurrent load cannot be missed.
-            var queue = new ConcurrentQueue<Assembly>();
-            assemblyLoaded = (_, args) => queue.Enqueue(args.LoadedAssembly);
-            AppDomain.CurrentDomain.AssemblyLoad += assemblyLoaded;
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-                queue.Enqueue(assembly);
-            pendingAssemblies = queue;
-        }
-
-        // The loader callback can run on another thread. Resolve types on the server thread.
-        while (pendingAssemblies.TryDequeue(out Assembly assembly))
-        {
-            try
-            {
-                skatingPluginType = assembly.GetType(CompetitiveSkatingTypeName, throwOnError: false);
-            }
-            catch (Exception error) when (error is TypeLoadException || error is FileLoadException ||
-                                          error is FileNotFoundException || error is BadImageFormatException)
-            {
-                Plugin.LogError($"Could not resolve the skating plugin type in {assembly.GetName().Name}: {error.Message}");
-                continue;
-            }
-            if (skatingPluginType != null)
-            {
-                StopWatchingAssemblies();
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void StopWatchingAssemblies()
-    {
-        if (assemblyLoaded != null)
-            AppDomain.CurrentDomain.AssemblyLoad -= assemblyLoaded;
-        assemblyLoaded = null;
-        pendingAssemblies = null;
+        skatingPluginType = SkatingPlugins.PakType;
+        return skatingPluginType != null;
     }
 
     public static bool TryEnsureBound(out string message)
@@ -228,7 +184,7 @@ internal static class CompetitiveSkatingConfigRuntime
         {
             float leftValue = GetValue(left, definition.Id);
             float rightValue = GetValue(right, definition.Id);
-            if (Mathf.Abs(leftValue - rightValue) > 0.0001f)
+            if (leftValue != rightValue)
             {
                 return false;
             }
@@ -345,7 +301,7 @@ internal static class CompetitiveSkatingConfigRuntime
         activeProfile = profile;
         activeSettingDefinitions = profile == CompetitiveSkatingCompatibilityProfile.Legacy
             ? LegacySettingDefinitions
-            : V1041SettingDefinitions;
+            : profile == CompetitiveSkatingCompatibilityProfile.Opl ? OplDefinitions : V1041SettingDefinitions;
         activeDefinitionMap = new Dictionary<string, CompetitiveSkatingSettingDefinition>(StringComparer.Ordinal);
         foreach (CompetitiveSkatingSettingDefinition definition in activeSettingDefinitions)
         {
@@ -717,5 +673,6 @@ internal enum CompetitiveSkatingCompatibilityProfile
 {
     None,
     Legacy,
-    V1041
+    V1041,
+    Opl
 }

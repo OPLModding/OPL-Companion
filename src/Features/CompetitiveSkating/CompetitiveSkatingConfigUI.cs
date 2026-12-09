@@ -39,6 +39,9 @@ internal static class CompetitiveSkatingConfigUI
     private static VisualElement? openHint;
     private static Label? statusLabel;
     private static Label? summaryLabel;
+    private static Label? integrationLabel;
+    private static Label? conflictLabel;
+    private static VisualElement? actions;
     private static Button? loadConfigButton;
     private static Button? stageDefaultsButton;
     private static Button? saveButton;
@@ -249,7 +252,9 @@ internal static class CompetitiveSkatingConfigUI
             return;
         }
 
+        SetPanelVisibility(state);
         ApplyStatus(state.StatusKind, state.StatusMessage);
+        if (!state.CanEditSettings) return;
 
         if (summaryLabel != null)
         {
@@ -268,17 +273,21 @@ internal static class CompetitiveSkatingConfigUI
             }
 
             float value = CompetitiveSkatingConfigRuntime.GetValue(displayedSettings, definition.Id);
-            slider.SetValueWithoutNotify(
-                CompetitiveSkatingConfigRuntime.ClampStep(value, definition.MinValue, definition.MaxValue, definition.Step));
+            slider.lowValue = Mathf.Min(definition.MinValue, value);
+            slider.highValue = Mathf.Max(definition.MaxValue, value);
+            slider.SetValueWithoutNotify(value);
         }
         suppressControlEvents = false;
 
-        SetInteractiveState(state.CanEditSettings, hasPendingSubmitChanges, hasPendingSaveChanges, isSubmitting);
+        SetInteractiveState(state.CanEditSettings, hasPendingSubmitChanges,
+            hasPendingSaveChanges && (state.ProtocolVersion != CompetitiveSkatingConfigProtocol.CurrentVersion || state.SavedAvailable), isSubmitting);
     }
 
     public static void ShowLoadingStatus(string message)
     {
         EnsureSetup();
+        currentState = null;
+        SetPanelVisibility(null);
         ApplyStatus("info", message);
         SetInteractiveState(false, false, false, true);
     }
@@ -286,6 +295,8 @@ internal static class CompetitiveSkatingConfigUI
     public static void ShowOfflineStatus(string message)
     {
         EnsureSetup();
+        currentState = null;
+        SetPanelVisibility(null);
         ApplyStatus("error", message);
         SetInteractiveState(false, false, false, false);
     }
@@ -308,6 +319,9 @@ internal static class CompetitiveSkatingConfigUI
         tooltip?.RemoveFromHierarchy();
         openHint?.RemoveFromHierarchy();
 
+        currentState = null;
+        actions = null;
+        integrationLabel = conflictLabel = null;
         overlay = null;
         panel = null;
         scrollView = null;
@@ -373,11 +387,11 @@ internal static class CompetitiveSkatingConfigUI
         title.style.unityFontStyleAndWeight = FontStyle.Bold;
         titleWrap.Add(title);
 
-        Label subtitle = new Label("CompetitiveSkating admin controls");
-        subtitle.style.fontSize = 12f;
-        subtitle.style.color = TextSecondary;
-        subtitle.style.marginTop = 2f;
-        titleWrap.Add(subtitle);
+        integrationLabel = new Label();
+        integrationLabel.enableRichText = true;
+        integrationLabel.style.fontSize = 12f;
+        integrationLabel.style.color = TextSecondary;
+        titleWrap.Add(integrationLabel);
 
         Button closeButton = CreateHeaderButton("X", Hide);
         header.Add(closeButton);
@@ -404,6 +418,10 @@ internal static class CompetitiveSkatingConfigUI
         contentRoot.style.paddingTop = 8f;
         contentRoot.style.paddingBottom = 0f;
 
+        conflictLabel = new Label("CompAdjust skating is also enabled. Turn off competitive skating changes in the F4 menu to avoid conflicts.");
+        conflictLabel.style.color = WarningOrange;
+        conflictLabel.style.whiteSpace = WhiteSpace.Normal;
+        contentRoot.Add(conflictLabel);
         statusLabel = new Label("Loading skating config...");
         statusLabel.style.fontSize = 12f;
         statusLabel.style.whiteSpace = WhiteSpace.Normal;
@@ -446,6 +464,7 @@ internal static class CompetitiveSkatingConfigUI
         footer.style.paddingTop = 6f;
         footer.style.paddingBottom = 10f;
         footer.style.backgroundColor = BgHeader;
+        actions = footer;
         parent.Add(footer);
 
         stageDefaultsButton = CreateFooterButton("Default", BgButton, () =>
@@ -710,6 +729,22 @@ internal static class CompetitiveSkatingConfigUI
         }
     }
 
+    private static void SetPanelVisibility(CompetitiveSkatingConfigProtocol.State? state)
+    {
+        var display = state?.CanEditSettings == true ? DisplayStyle.Flex : DisplayStyle.None;
+        if (actions != null) actions.style.display = display;
+        if (settingsRoot != null) settingsRoot.style.display = display;
+        if (summaryLabel != null) summaryLabel.style.display = display;
+        if (tooltip != null) tooltip.style.display = DisplayStyle.None;
+        if (conflictLabel != null) conflictLabel.style.display = state?.EmbeddedConflict == true ? DisplayStyle.Flex : DisplayStyle.None;
+        if (integrationLabel == null) return;
+        integrationLabel.style.display = state == null ? DisplayStyle.None : DisplayStyle.Flex;
+        string status = state?.Provider == SkatingPlugins.Opl ? "<color=#65d27e>OPL Skating</color>"
+            : state?.Provider == SkatingPlugins.Pak ? "<color=#ffad48>PakCompetitiveSkating</color>"
+            : "<color=#f36666>Unavailable</color>";
+        integrationLabel.text = "Skating Plugin Integration: <i>" + status + "</i>";
+    }
+
     private static void SetInteractiveState(bool enabled, bool hasPendingSubmitChanges, bool hasPendingSaveChanges, bool isSubmitting)
     {
         settingsRoot?.SetEnabled(enabled && !isSubmitting);
@@ -757,6 +792,8 @@ internal static class CompetitiveSkatingConfigUI
                 : $"Current live server values are shown. Startup is using CompetitiveSkating defaults, while {configName} is only saved for later use.";
         }
 
+        if (state.ProtocolVersion == CompetitiveSkatingConfigProtocol.CurrentVersion && !state.SavedAvailable)
+            return $"Live settings are available. Use Load after fixing {configName}.";
         if (hasPendingSubmitChanges && hasPendingSaveChanges)
         {
             return $"Draft changes are staged locally. Save updates {configName} only, while Submit applies the draft live only.";
@@ -773,7 +810,7 @@ internal static class CompetitiveSkatingConfigUI
         }
 
         return state.ApplySkatingConfigOnStartup
-            ? $"Default stages built-in CompetitiveSkating values. Load stages saved {configName}. Save writes the file only, and Submit applies the draft live only."
+            ? $"Default stages the plugin defaults. Load stages saved {configName}. Save writes the file only, and Submit applies the draft live only."
             : $"Startup is using CompetitiveSkating defaults. Default stages built-in values, Load stages saved {configName}, Save writes the file only, and Submit applies the draft live only.";
     }
 

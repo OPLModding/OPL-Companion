@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
@@ -44,9 +45,34 @@ internal static class CompetitiveSkatingConfigServer
     private static float nextSettingsRetryAt;
     private static bool bindRetryDisabled;
 
+    private sealed class ViewRevision
+    {
+        internal string Session = SkatingPlugins.Session;
+        internal string Token = Guid.NewGuid().ToString("N");
+        internal CompetitiveSkatingSettingsData Live = null!;
+        internal CompetitiveSkatingSettingsData? Saved;
+    }
+    private static readonly Dictionary<ulong, ViewRevision> views = new();
+    private static readonly HashSet<ulong> panelClients = new();
+    private static NetworkManager? connectionOwner;
+    private static bool providerChanged;
+
+    internal static void ProviderChanged()
+    {
+        providerChanged = true;
+        views.Clear();
+        currentSettings = defaultSettings = savedSettings = null;
+        initialStateBroadcastSent = bindRetryDisabled = false;
+        nextSettingsRetryAt = 0;
+        // A remote client gets its panel layout from the server, independently of its local keybind mod.
+        if (NetworkManager.Singleton == null || NetworkManager.Singleton.IsServer || !NetworkManager.Singleton.IsConnectedClient)
+            CompetitiveSkatingConfigRuntime.Reset();
+    }
+
     public static void Initialize()
     {
         CompetitiveSkatingConfigRuntime.Reset();
+        SkatingPlugins.Start();
         isInitialized = true;
         messageHandlerRegistered = false;
         initialStateBroadcastSent = false;
@@ -64,6 +90,8 @@ internal static class CompetitiveSkatingConfigServer
     public static void Shutdown()
     {
         isInitialized = false;
+        SkatingPlugins.Stop();
+        views.Clear();
         UnregisterMessageHandler();
         initialStateBroadcastSent = false;
         defaultSettings = null;
@@ -84,12 +112,22 @@ internal static class CompetitiveSkatingConfigServer
             return;
         }
 
+        SkatingPlugins.Refresh();
         if (!EnsureMessageHandlerRegistered())
         {
             return;
         }
 
-        if (HasReadySettings() || bindRetryDisabled)
+        if (providerChanged)
+        {
+            providerChanged = false;
+            foreach (var clientId in new List<ulong>(panelClients))
+                DeliverState(NetworkManager.Singleton, clientId, new CompetitiveSkatingConfigProtocol.State
+                {
+                    ProtocolVersion = CompetitiveSkatingConfigProtocol.CurrentVersion, RefreshRequired = true
+                });
+        }
+        if (SkatingPlugins.OplAdapter != null || HasReadySettings() || bindRetryDisabled)
         {
             return;
         }
@@ -128,6 +166,9 @@ internal static class CompetitiveSkatingConfigServer
         try
         {
             currentManager.RegisterNamedMessageHandler(CompetitiveSkatingConfigProtocol.ClientToServerListener, ReceiveRequest);
+            ProviderChanged();
+            connectionOwner = networkManager;
+            connectionOwner.OnClientDisconnectCallback += ForgetView;
             registeredMessagingManager = currentManager;
             messageHandlerRegistered = true;
             return true;
@@ -141,8 +182,19 @@ internal static class CompetitiveSkatingConfigServer
         }
     }
 
+    private static void ForgetView(ulong clientId)
+    {
+        views.Remove(clientId);
+        panelClients.Remove(clientId);
+    }
+
     private static void UnregisterMessageHandler()
     {
+        if (connectionOwner != null)
+            connectionOwner.OnClientDisconnectCallback -= ForgetView;
+        connectionOwner = null;
+        views.Clear();
+        panelClients.Clear();
         if (!messageHandlerRegistered || registeredMessagingManager == null)
         {
             registeredMessagingManager = null;
@@ -167,7 +219,7 @@ internal static class CompetitiveSkatingConfigServer
 
     private static bool EnsureSettingsReady()
     {
-        if (bindRetryDisabled)
+        if (SkatingPlugins.OplAdapter != null || bindRetryDisabled)
             return false;
 
         if (!CompetitiveSkatingConfigRuntime.TryEnsureBound(out string bindMessage, out bool isTerminalFailure))
@@ -525,6 +577,13 @@ internal static class CompetitiveSkatingConfigServer
                 return;
             }
 
+            SkatingPlugins.Refresh();
+            if (SkatingPlugins.OplAdapter != null || request.ProtocolVersion != 0)
+            {
+                HandlePanelRequest(senderClientId, request, json);
+                return;
+            }
+
             switch (request.Action ?? string.Empty)
             {
                 case CompetitiveSkatingConfigProtocol.ActionRequestState:
@@ -537,13 +596,13 @@ internal static class CompetitiveSkatingConfigServer
                     HandleSaveSettings(senderClientId, request);
                     break;
                 case CompetitiveSkatingConfigProtocol.ActionSetValue:
-                    HandleSetValue(senderClientId, request);
-                    break;
                 case CompetitiveSkatingConfigProtocol.ActionResetDefaults:
-                    HandleResetDefaults(senderClientId);
-                    break;
                 case CompetitiveSkatingConfigProtocol.ActionReloadConfig:
-                    HandleReloadConfig(senderClientId);
+                    if (EnsureAuthorized(senderClientId))
+                    {
+                        if (EnsureSettingsReady()) RunPakImmediate(request);
+                        else SendState(senderClientId, statusKind, statusMessage);
+                    }
                     break;
                 default:
                     SendState(senderClientId, "warning", "That skating config action is not supported by this server.");
@@ -555,6 +614,116 @@ internal static class CompetitiveSkatingConfigServer
             Plugin.LogError($"Failed to process skating config request: {exception}");
             SendState(senderClientId, "error", "The server failed to process that skating config request.");
         }
+    }
+
+    private static void HandlePanelRequest(ulong clientId, CompetitiveSkatingConfigProtocol.Request request, string json)
+    {
+        if (request.ProtocolVersion != CompetitiveSkatingConfigProtocol.CurrentVersion)
+        {
+            SendState(clientId, "warning", "Update OPL Companion to edit OPL Skating.");
+            return;
+        }
+        panelClients.Add(clientId);
+        var opl = SkatingPlugins.OplAdapter;
+        string? message = null;
+        string? kind = null;
+        try
+        {
+            if (opl == null && SkatingPlugins.PakType != null) EnsureSettingsReady();
+            if (request.Action != CompetitiveSkatingConfigProtocol.ActionRequestState)
+            {
+                message = EditPanel(clientId, request, json, opl);
+                kind = "success";
+            }
+        }
+        catch (Exception error)
+        {
+            kind = "error";
+            message = error.GetBaseException().Message;
+        }
+
+        var state = BuildState(clientId, kind, message);
+        state.ProtocolVersion = CompetitiveSkatingConfigProtocol.CurrentVersion;
+        state.RequestId = request.RequestId;
+        views.Remove(clientId);
+        if (state.CanEditSettings)
+        {
+            var view = new ViewRevision { Live = state.Settings, Saved = state.SavedAvailable ? state.SavedSettings : null };
+            views[clientId] = view;
+            state.Revision = view.Token;
+        }
+        DeliverState(NetworkManager.Singleton, clientId, state);
+    }
+
+    private static string EditPanel(ulong clientId, CompetitiveSkatingConfigProtocol.Request request, string json, OplSkatingAdapter? opl)
+    {
+        bool allowed = ServerConfigManager.CompetitiveSkatingAdminPanelEnabled && IsClientAdmin(clientId);
+        string provider = opl != null ? SkatingPlugins.Opl : SkatingPlugins.Pak;
+        var view = RequireCurrentView(clientId, request, provider, allowed);
+        // Earlier Pak integrations can still call the immediate operations outside the F3 draft editor.
+        if (opl == null && (request.Action == CompetitiveSkatingConfigProtocol.ActionResetDefaults ||
+            request.Action == CompetitiveSkatingConfigProtocol.ActionSetValue || request.Action == CompetitiveSkatingConfigProtocol.ActionReloadConfig))
+        {
+            if (!HasReadySettings() || !CompetitiveSkatingConfigRuntime.AreEquivalent(view.Live, CompetitiveSkatingConfigRuntime.CaptureCurrentSettings()) ||
+                view.Saved == null || !CompetitiveSkatingConfigRuntime.AreEquivalent(view.Saved, savedSettings!))
+                throw new InvalidOperationException("Skating settings changed. Reopen F3 to refresh.");
+            return RunPakImmediate(request);
+        }
+        if (request.Action == CompetitiveSkatingConfigProtocol.ActionReadSaved) return "Loaded saved settings into the draft.";
+
+        bool save = request.Action == CompetitiveSkatingConfigProtocol.ActionSaveSettings;
+        if (!save && request.Action != CompetitiveSkatingConfigProtocol.ActionApplySettings)
+            throw new InvalidOperationException("Unsupported skating action.");
+
+        var definitions = opl == null ? CompetitiveSkatingConfigRuntime.Definitions : CompetitiveSkatingConfigRuntime.OplDefinitions;
+        var supplied = JObject.Parse(json)["Settings"] as JObject;
+        foreach (var definition in definitions)
+        {
+            var token = supplied?[definition.Id];
+            if (token == null || (token.Type != JTokenType.Float && token.Type != JTokenType.Integer) ||
+                float.IsNaN(token.Value<float>()) || float.IsInfinity(token.Value<float>()))
+                throw new InvalidDataException("The draft must include a finite value for " + definition.Label + ".");
+        }
+
+        if (save && opl != null)
+        {
+            if (view.Saved == null) throw new IOException("Saved settings could not be read. Reopen F3 after repairing the file.");
+            opl.Save(request.Settings, view.Saved);
+        }
+        else
+        {
+            var current = save ? savedSettings : (opl?.ReadLive() ?? CompetitiveSkatingConfigRuntime.CaptureCurrentSettings());
+            var expected = save ? view.Saved : view.Live;
+            if (current == null || expected == null || !(opl?.Matches(current, expected) ?? CompetitiveSkatingConfigRuntime.AreEquivalent(current, expected)))
+                throw new InvalidOperationException("Settings changed since this draft was opened. Reopen F3 to refresh.");
+            if (opl != null) opl.Submit(request.Settings);
+            else
+            {
+                var draft = CompetitiveSkatingConfigRuntime.ClampAll(request.Settings);
+                if (save)
+                {
+                    SaveSettings(draft);
+                    savedSettings = draft;
+                }
+                else
+                {
+                    CompetitiveSkatingConfigRuntime.ApplySettings(draft);
+                    currentSettings = draft;
+                }
+            }
+        }
+        BroadcastState();
+        return save ? "Saved the draft to disk." : "Applied the draft to live skating.";
+    }
+
+    private static ViewRevision RequireCurrentView(ulong clientId, CompetitiveSkatingConfigProtocol.Request request,
+        string provider, bool allowed)
+    {
+        if (!allowed) throw new InvalidOperationException("Only listed server admins can edit skating settings while F3 is enabled.");
+        if (request.ProtocolVersion != CompetitiveSkatingConfigProtocol.CurrentVersion || request.Provider != provider ||
+            !views.TryGetValue(clientId, out var view) || request.Revision != view.Token || view.Session != SkatingPlugins.Session)
+            throw new InvalidOperationException("This view is out of date. Reopen F3 to refresh.");
+        return view;
     }
 
     private static void HandleApplySettings(ulong senderClientId, CompetitiveSkatingConfigProtocol.Request request)
@@ -609,112 +778,42 @@ internal static class CompetitiveSkatingConfigServer
         }
     }
 
-    private static void HandleSetValue(ulong senderClientId, CompetitiveSkatingConfigProtocol.Request request)
+    private static string RunPakImmediate(CompetitiveSkatingConfigProtocol.Request request)
     {
-        if (!EnsureAuthorized(senderClientId))
+        var draft = CompetitiveSkatingConfigRuntime.Clone(currentSettings!);
+        string message;
+        bool reload = request.Action == CompetitiveSkatingConfigProtocol.ActionReloadConfig;
+        if (reload)
         {
-            return;
+            var config = LoadOrCreateStoredConfig(defaultSettings!, out _);
+            applySkatingConfigOnStartup = config.ApplySkatingConfigOnStartup;
+            draft = CompetitiveSkatingConfigRuntime.ClampAll(config.Settings ?? defaultSettings!);
+            message = BuildReloadStatusMessage();
+        }
+        else if (request.Action == CompetitiveSkatingConfigProtocol.ActionResetDefaults)
+        {
+            draft = CompetitiveSkatingConfigRuntime.Clone(defaultSettings!);
+            message = BuildDefaultsStatusMessage();
+        }
+        else
+        {
+            var definition = CompetitiveSkatingConfigRuntime.FindDefinition(request.SettingId)
+                ?? throw new InvalidDataException("Unknown skating setting.");
+            if (!float.TryParse(request.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ||
+                float.IsNaN(value) || float.IsInfinity(value) ||
+                !CompetitiveSkatingConfigRuntime.TrySetValue(draft, definition.Id, value, out float appliedValue))
+                throw new InvalidDataException("Invalid value for " + definition.Label + ".");
+
+            string unit = string.IsNullOrEmpty(definition.Unit) ? string.Empty : " " + definition.Unit;
+            message = $"{definition.Label} is now {CompetitiveSkatingConfigRuntime.FormatValue(appliedValue, definition.Step)}{unit}. Changes apply server-wide and were saved to PakSkatingConfig.json.";
         }
 
-        if (!EnsureSettingsReady() || currentSettings == null)
-        {
-            SendState(senderClientId, statusKind, statusMessage);
-            return;
-        }
-
-        CompetitiveSkatingSettingDefinition? definition = CompetitiveSkatingConfigRuntime.FindDefinition(request.SettingId);
-        if (definition == null)
-        {
-            SendState(senderClientId, "warning", "That skating setting does not exist in this server build.");
-            return;
-        }
-
-        if (!float.TryParse(request.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedValue))
-        {
-            SendState(senderClientId, "warning", $"'{definition.Label}' could not be parsed as a number.");
-            return;
-        }
-
-        if (!CompetitiveSkatingConfigRuntime.TrySetValue(currentSettings, definition.Id, parsedValue, out float appliedValue))
-        {
-            SendState(senderClientId, "warning", $"'{definition.Label}' could not be updated.");
-            return;
-        }
-
-        try
-        {
-            CompetitiveSkatingConfigRuntime.ApplySettings(currentSettings);
-            savedSettings = CompetitiveSkatingConfigRuntime.Clone(currentSettings);
-            SaveSettings(savedSettings);
-
-            string unitSuffix = string.IsNullOrWhiteSpace(definition.Unit) ? string.Empty : $" {definition.Unit}";
-            BroadcastState(
-                "success",
-                $"{definition.Label} is now {CompetitiveSkatingConfigRuntime.FormatValue(appliedValue, definition.Step)}{unitSuffix}. Changes apply server-wide and were saved to PakSkatingConfig.json.");
-        }
-        catch (Exception exception)
-        {
-            Plugin.LogError($"Failed to apply skating config setting '{definition.Id}': {exception}");
-            SendState(senderClientId, "error", $"'{definition.Label}' could not be applied.");
-        }
-    }
-
-    private static void HandleResetDefaults(ulong senderClientId)
-    {
-        if (!EnsureAuthorized(senderClientId))
-        {
-            return;
-        }
-
-        if (!EnsureSettingsReady() || defaultSettings == null)
-        {
-            SendState(senderClientId, statusKind, statusMessage);
-            return;
-        }
-
-        try
-        {
-            savedSettings = CompetitiveSkatingConfigRuntime.Clone(defaultSettings);
-            currentSettings = CompetitiveSkatingConfigRuntime.Clone(defaultSettings);
-            CompetitiveSkatingConfigRuntime.ApplySettings(currentSettings);
-            SaveSettings(savedSettings);
-            BroadcastState("success", BuildDefaultsStatusMessage());
-        }
-        catch (Exception exception)
-        {
-            Plugin.LogError($"Failed to reset skating config defaults: {exception}");
-            SendState(senderClientId, "error", "The server could not restore CompetitiveSkating defaults.");
-        }
-    }
-
-    private static void HandleReloadConfig(ulong senderClientId)
-    {
-        if (!EnsureAuthorized(senderClientId))
-        {
-            return;
-        }
-
-        if (!EnsureSettingsReady() || defaultSettings == null)
-        {
-            SendState(senderClientId, statusKind, statusMessage);
-            return;
-        }
-
-        try
-        {
-            CompetitiveSkatingStoredConfig storedConfig = LoadOrCreateStoredConfig(defaultSettings, out _);
-            applySkatingConfigOnStartup = storedConfig.ApplySkatingConfigOnStartup;
-            savedSettings = CompetitiveSkatingConfigRuntime.ClampAll(
-                storedConfig.Settings ?? CompetitiveSkatingConfigRuntime.Clone(defaultSettings));
-            currentSettings = CompetitiveSkatingConfigRuntime.Clone(savedSettings);
-            CompetitiveSkatingConfigRuntime.ApplySettings(currentSettings);
-            BroadcastState("info", BuildReloadStatusMessage());
-        }
-        catch (Exception exception)
-        {
-            Plugin.LogError($"Failed to reload skating config: {exception}");
-            SendState(senderClientId, "error", "The server could not reload PakSkatingConfig.json.");
-        }
+        CompetitiveSkatingConfigRuntime.ApplySettings(draft);
+        currentSettings = draft;
+        if (!reload) SaveSettings(draft);
+        savedSettings = CompetitiveSkatingConfigRuntime.Clone(draft);
+        BroadcastState(reload ? "info" : "success", message);
+        return message;
     }
 
     private static bool EnsureAuthorized(ulong senderClientId)
@@ -749,7 +848,15 @@ internal static class CompetitiveSkatingConfigServer
 
         foreach (ulong clientId in networkManager.ConnectedClientsIds)
         {
-            SendState(clientId, overrideKind, overrideMessage);
+            if (panelClients.Contains(clientId))
+            {
+                if (views.ContainsKey(clientId))
+                    DeliverState(networkManager, clientId, new CompetitiveSkatingConfigProtocol.State
+                    {
+                        ProtocolVersion = CompetitiveSkatingConfigProtocol.CurrentVersion, ValuesChanged = true
+                    });
+            }
+            else if (SkatingPlugins.OplAdapter == null) SendState(clientId, overrideKind, overrideMessage);
         }
     }
 
@@ -762,6 +869,17 @@ internal static class CompetitiveSkatingConfigServer
         }
 
         CompetitiveSkatingConfigProtocol.State response = BuildState(recipientClientId, overrideKind, overrideMessage);
+        // Legacy clients only understand the Pak editor.
+        if (SkatingPlugins.OplAdapter != null)
+        {
+            response.IsModAvailable = response.CanEditSettings = false;
+            response.StatusMessage = "Update OPL Companion to edit OPL Skating.";
+        }
+        DeliverState(networkManager, recipientClientId, response);
+    }
+
+    private static void DeliverState(NetworkManager networkManager, ulong recipientClientId, CompetitiveSkatingConfigProtocol.State response)
+    {
         string json = JsonConvert.SerializeObject(response);
         byte[] bytes = Encoding.UTF8.GetBytes(json);
 
@@ -779,71 +897,68 @@ internal static class CompetitiveSkatingConfigServer
         string? overrideKind,
         string? overrideMessage)
     {
-        bool isAvailable = HasReadySettings();
-        bool isPanelEnabled = ServerConfigManager.CompetitiveSkatingAdminPanelEnabled;
-        bool isAdmin = isPanelEnabled && IsClientAdmin(recipientClientId);
-        bool includeSettings = isAdmin;
-
-        string effectiveKind = string.IsNullOrWhiteSpace(overrideKind) ? statusKind : overrideKind ?? statusKind;
-        string effectiveMessage = string.IsNullOrWhiteSpace(overrideMessage)
-            ? GetDefaultStatusMessage(isPanelEnabled, isAdmin, isAvailable, applySkatingConfigOnStartup)
-            : overrideMessage ?? GetDefaultStatusMessage(isPanelEnabled, isAdmin, isAvailable, applySkatingConfigOnStartup);
-
-        CompetitiveSkatingSettingsData snapshot = includeSettings && currentSettings != null
-            ? CompetitiveSkatingConfigRuntime.Clone(currentSettings)
-            : includeSettings && defaultSettings != null
-                ? CompetitiveSkatingConfigRuntime.Clone(defaultSettings)
-                : new CompetitiveSkatingSettingsData();
-
-        return new CompetitiveSkatingConfigProtocol.State
-        {
-            IsAdmin = isAdmin,
-            AdminPanelEnabled = isPanelEnabled,
-            CanEditSettings = isPanelEnabled && isAdmin && isAvailable,
-            IsModAvailable = isAvailable,
-            CompatibilityProfile = isAvailable ? CompetitiveSkatingConfigRuntime.CompatibilityProfileName : string.Empty,
-            ApplySkatingConfigOnStartup = applySkatingConfigOnStartup,
-            StatusKind = effectiveKind,
-            StatusMessage = effectiveMessage,
-            ConfigPath = GetConfigPath(),
-            DefaultSettings = includeSettings && defaultSettings != null
-                ? CompetitiveSkatingConfigRuntime.Clone(defaultSettings)
-                : new CompetitiveSkatingSettingsData(),
-            SavedSettings = includeSettings && savedSettings != null
-                ? CompetitiveSkatingConfigRuntime.Clone(savedSettings)
-                : includeSettings && defaultSettings != null
-                    ? CompetitiveSkatingConfigRuntime.Clone(defaultSettings)
-                    : new CompetitiveSkatingSettingsData(),
-            Settings = snapshot
-        };
+        bool enabled = ServerConfigManager.CompetitiveSkatingAdminPanelEnabled;
+        return ReadPanelState(SkatingPlugins.OplAdapter, enabled, enabled && IsClientAdmin(recipientClientId), overrideKind, overrideMessage);
     }
 
-    private static string GetDefaultStatusMessage(bool isPanelEnabled, bool isAdmin, bool isAvailable, bool applySkatingConfigOnStartup)
+    private static CompetitiveSkatingConfigProtocol.State ReadPanelState(OplSkatingAdapter? opl, bool enabled,
+        bool admin, string? overrideKind, string? overrideMessage)
     {
-        if (!isPanelEnabled)
+        var state = new CompetitiveSkatingConfigProtocol.State
         {
-            return "The skating admin panel is disabled in serverconfig.json.";
-        }
-
-        if (!isAvailable)
+            AdminPanelEnabled = enabled,
+            IsAdmin = enabled && admin,
+            ConfigPath = opl == null ? ConfigFileName : OplSkatingAdapter.FileName,
+            ApplySkatingConfigOnStartup = opl != null || applySkatingConfigOnStartup,
+            StatusKind = overrideKind ?? "info",
+            StatusMessage = overrideMessage ?? string.Empty
+        };
+        try
         {
-            return string.IsNullOrWhiteSpace(statusMessage)
-                ? CompetitiveSkatingConfigRuntime.GetAvailabilityMessage()
-                : statusMessage;
+            if (opl == null && !HasReadySettings())
+                throw new InvalidOperationException(string.IsNullOrEmpty(SkatingPlugins.BindingError)
+                    ? "No supported skating plugin is available on this server." : SkatingPlugins.BindingError);
+            state.Settings = opl?.ReadLive() ?? CompetitiveSkatingConfigRuntime.CaptureCurrentSettings();
+            state.Provider = opl == null ? SkatingPlugins.Pak : SkatingPlugins.Opl;
+            state.IsModAvailable = true;
+            if (opl == null && overrideMessage == null)
+            {
+                state.StatusKind = statusKind;
+                state.StatusMessage = statusMessage;
+            }
+            state.CompatibilityProfile = opl == null ? CompetitiveSkatingConfigRuntime.CompatibilityProfileName : SkatingPlugins.Opl;
+            state.CanEditSettings = state.IsAdmin;
+            if (state.CanEditSettings)
+            {
+                state.EmbeddedConflict = opl != null && SkatingPlugins.EmbeddedActive;
+                state.DefaultSettings = opl?.Defaults ?? defaultSettings!;
+                try
+                {
+                    state.SavedSettings = opl?.ReadSaved() ?? savedSettings!;
+                    state.SavedAvailable = true;
+                }
+                catch (Exception error)
+                {
+                    if (state.StatusKind != "error")
+                    {
+                        state.StatusKind = "warning";
+                        state.StatusMessage = "Cannot read saved settings: " + error.GetBaseException().Message;
+                    }
+                }
+            }
+            else
+            {
+                state.Settings = new CompetitiveSkatingSettingsData();
+                state.StatusMessage = state.AdminPanelEnabled ? "Only listed server admins can edit skating settings."
+                    : "The skating admin panel is disabled in serverconfig.json.";
+            }
         }
-
-        if (!isAdmin)
+        catch (Exception error)
         {
-            return applySkatingConfigOnStartup
-                ? "Skating config is active on this server, but only Steam IDs in admin_steam_ids.json can edit it."
-                : "Skating config startup loading is disabled on this server, and only Steam IDs in admin_steam_ids.json can edit it.";
+            if (overrideMessage == null) state.StatusMessage = error.GetBaseException().Message;
+            if (overrideKind == null) state.StatusKind = "warning";
         }
-
-        return string.IsNullOrWhiteSpace(statusMessage)
-            ? applySkatingConfigOnStartup
-                ? "Default stages built-in values, Load stages PakSkatingConfig.json, Save writes the file only, and Submit applies the draft live only."
-                : "Default stages built-in values, Load stages PakSkatingConfig.json, Save writes the file only, and Submit applies the draft live only. Startup still uses CompetitiveSkating defaults while applySkatingConfigOnStartup is false."
-            : statusMessage;
+        return state;
     }
 
     private static string BuildStartupStatusMessage(string loadMessage, bool applySkatingConfigOnStartup)

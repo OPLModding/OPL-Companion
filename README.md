@@ -2,6 +2,14 @@
 
 OPL Companion is a Puck plugin providing OPL server companion features, including server-browser presentation, message-board and settings tools, competitive skating configuration, zone overlays, goalie practice controls, and optional administrator-controlled trophy displays.
 
+## Competitive skating admin panel
+
+Listed server admins can open F3 to edit skating settings when the server enables the panel. The integration label shows which server plugin supplies the live values. OPL Skating provides 35 controls and owns its startup settings in `config/OPLSkating.json`. Supported standalone PakCompetitiveSkating versions use `PakSkatingConfig.json`.
+
+Moving a slider edits a local draft. **Default** stages the plugin defaults, **Load** stages saved values, **Submit** applies the draft to live gameplay, and **Save** writes it to disk. Reopen F3 to refresh a draft after another admin changes the settings.
+
+If neither plugin is available, F3 hides the editor. CompetitiveAdjustments manages its embedded skating through F4. When using OPL Skating, leave **Enable CompetitiveSkating** off in F4 to avoid applying skating twice.
+
 ## OPL Arena integration
 
 The client build also includes the Sydney/TLAN OPL Arena integration. It is
