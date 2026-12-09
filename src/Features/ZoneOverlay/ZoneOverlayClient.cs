@@ -89,15 +89,15 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
     {
         ZoneOverlaySettings.Changed += OnSettingsChanged;
         RecreateToggleAction();
-        EventManager.AddEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawned);
-        EventManager.AddEventListener("Event_Everyone_OnLevelDespawned", OnLevelDespawned);
+        EventManager.Subscribe<LevelSpawned>(OnLevelSpawned);
+        EventManager.Subscribe<LevelDespawned>(OnLevelDespawned);
     }
 
     private void OnDestroy()
     {
         ZoneOverlaySettings.Changed -= OnSettingsChanged;
-        EventManager.RemoveEventListener("Event_Everyone_OnLevelSpawned", OnLevelSpawned);
-        EventManager.RemoveEventListener("Event_Everyone_OnLevelDespawned", OnLevelDespawned);
+        EventManager.Unsubscribe<LevelSpawned>(OnLevelSpawned);
+        EventManager.Unsubscribe<LevelDespawned>(OnLevelDespawned);
         DisposeToggleAction();
         DestroyWorldOverlay();
         RemoveMinimapOverlay();
@@ -125,19 +125,16 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
         }
     }
 
-    private void OnLevelSpawned(Dictionary<string, object> message)
+    private void OnLevelSpawned(LevelSpawned message)
     {
-        if (message != null && message.TryGetValue("level", out object levelObject))
-        {
-            currentLevel = levelObject as UnityEngine.Object;
-        }
+        currentLevel = message.Level;
 
         BuildWorldOverlay();
     }
 
-    private void OnLevelDespawned(Dictionary<string, object> message)
+    private void OnLevelDespawned(LevelDespawned message)
     {
-        if (message == null || !message.TryGetValue("level", out object levelObject) || ReferenceEquals(levelObject, currentLevel))
+        if (ReferenceEquals(message.Level, currentLevel))
         {
             currentLevel = null;
             DestroyWorldOverlay();
@@ -160,7 +157,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
     {
         try
         {
-            Player localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+            Player localPlayer = PlayerRegistry.LocalPlayer;
             if (localPlayer == null)
             {
                 return PlayerTeam.None;
@@ -182,7 +179,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
         }
 
         nextRetryAt = Time.unscaledTime + RetryIntervalSeconds;
-        UISettings settings = MonoBehaviourSingleton<UIManager>.Instance?.Settings;
+        UISettings settings = CompanionUI.View<UISettings>();
         if (settings != null)
         {
             SettingsPresetTabUI.Inject(settings);
@@ -668,7 +665,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
     {
         try
         {
-            Player localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+            Player localPlayer = PlayerRegistry.LocalPlayer;
             Camera playerCamera = localPlayer?.PlayerCamera?.UnityCamera;
             if (playerCamera != null && playerCamera.enabled)
             {
@@ -684,7 +681,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
 
     private void EnsureMinimapOverlay()
     {
-        UIMinimap minimap = MonoBehaviourSingleton<UIManager>.Instance?.Minimap;
+        UIMinimap minimap = CompanionUI.View<UIMinimap>();
         if (minimap == null || !ZoneOverlaySettings.ShowOnMinimap)
         {
             RemoveMinimapOverlay();
@@ -762,7 +759,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
         }
 
         minimapZoneOverlay.SetState(
-            minimap.Team,
+            localTeam,
             bounds,
             false,
             ZoneOverlaySettings.ZoneOpacity,
@@ -770,7 +767,7 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
             ZoneOverlaySettings.OutlineThickness,
             0f);
         minimapLabelOverlay.SetState(
-            minimap.Team,
+            localTeam,
             bounds,
             ZoneOverlaySettings.ShowMinimapZoneLabels,
             ZoneOverlaySettings.ZoneOpacity,
@@ -1042,17 +1039,17 @@ internal sealed class ZoneOverlayClient : MonoBehaviour
     {
         try
         {
-            UIManager uiManager = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager uiManager = CompanionUI.Manager;
             if (uiManager == null)
             {
                 return false;
             }
 
-            return uiManager.Chat?.IsFocused == true
-                   || uiManager.Settings?.IsVisible == true
-                   || uiManager.Appearance?.IsVisible == true
-                   || uiManager.MainMenu?.IsVisible == true
-                   || uiManager.PauseMenu?.IsVisible == true;
+            return CompanionUI.View<UIChat>()?.IsFocused == true
+                   || CompanionUI.View<UISettings>()?.IsVisible == true
+                   || CompanionUI.View<UIAppearance>()?.IsVisible == true
+                   || CompanionUI.View<UIMainMenu>()?.IsVisible == true
+                   || CompanionUI.View<UIPauseMenu>()?.IsVisible == true;
         }
         catch
         {

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
-using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -10,8 +9,6 @@ namespace OPLServerBanners;
 
 internal static class CompetitiveSkatingConfigRuntime
 {
-    private const string CompetitiveSkatingTypeName = "PuckCompetitiveSkating.SkatingPlugin";
-
     private static readonly BindingFlags PublicStaticFlags = BindingFlags.Public | BindingFlags.Static;
     private static readonly BindingFlags PublicInstanceFlags = BindingFlags.Public | BindingFlags.Instance;
     private static readonly BindingFlags InstanceFieldFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -51,7 +48,7 @@ internal static class CompetitiveSkatingConfigRuntime
             CompetitiveSkatingCompatibilityProfile.Legacy.ToString(),
             StringComparison.Ordinal)
             ? CompetitiveSkatingCompatibilityProfile.Legacy
-            : CompetitiveSkatingCompatibilityProfile.V1041;
+            : profileName == SkatingPlugins.Opl ? CompetitiveSkatingCompatibilityProfile.Opl : CompetitiveSkatingCompatibilityProfile.V1041;
 
         if (activeProfile == profile && activeSettingDefinitions != null)
         {
@@ -60,6 +57,15 @@ internal static class CompetitiveSkatingConfigRuntime
 
         SetActiveProfile(profile);
         return true;
+    }
+
+    // Pak compatibility extensions can narrow their own profile for older standalone builds.
+    internal static readonly IReadOnlyList<CompetitiveSkatingSettingDefinition> OplDefinitions = BuildV1041Definitions();
+
+    public static bool IsPluginLoaded()
+    {
+        skatingPluginType = SkatingPlugins.PakType;
+        return skatingPluginType != null;
     }
 
     public static bool TryEnsureBound(out string message)
@@ -76,29 +82,23 @@ internal static class CompetitiveSkatingConfigRuntime
             return true;
         }
 
-        Type? pluginType = AccessTools.TypeByName(CompetitiveSkatingTypeName);
-        if (pluginType == null)
+        if (!IsPluginLoaded())
         {
-            boundRuntimeFields = null;
-            skatingPluginType = null;
-            message = lastBindMessage = "CompetitiveSkating.dll has not loaded yet; OPL will keep probing.";
-            // Workshop mods load asynchronously. A DLL that has not been loaded into the
-            // current AppDomain is a transient condition, not an incompatible API.
+            message = lastBindMessage = "Waiting for CompetitiveSkating.dll to load.";
             isTerminalFailure = false;
             return false;
         }
 
+        Type pluginType = skatingPluginType!;
         if (!TryBindProfile(pluginType, V1041SettingDefinitions, CompetitiveSkatingCompatibilityProfile.V1041, out Dictionary<string, FieldInfo>? runtimeFields)
             && !TryBindProfile(pluginType, LegacySettingDefinitions, CompetitiveSkatingCompatibilityProfile.Legacy, out runtimeFields))
         {
             boundRuntimeFields = null;
-            skatingPluginType = null;
             message = lastBindMessage = "CompetitiveSkating does not expose a supported settings field set.";
             isTerminalFailure = true;
             return false;
         }
 
-        skatingPluginType = pluginType;
         boundRuntimeFields = runtimeFields;
         message = string.Empty;
         lastBindMessage = string.Empty;
@@ -184,7 +184,7 @@ internal static class CompetitiveSkatingConfigRuntime
         {
             float leftValue = GetValue(left, definition.Id);
             float rightValue = GetValue(right, definition.Id);
-            if (Mathf.Abs(leftValue - rightValue) > 0.0001f)
+            if (leftValue != rightValue)
             {
                 return false;
             }
@@ -301,7 +301,7 @@ internal static class CompetitiveSkatingConfigRuntime
         activeProfile = profile;
         activeSettingDefinitions = profile == CompetitiveSkatingCompatibilityProfile.Legacy
             ? LegacySettingDefinitions
-            : V1041SettingDefinitions;
+            : profile == CompetitiveSkatingCompatibilityProfile.Opl ? OplDefinitions : V1041SettingDefinitions;
         activeDefinitionMap = new Dictionary<string, CompetitiveSkatingSettingDefinition>(StringComparer.Ordinal);
         foreach (CompetitiveSkatingSettingDefinition definition in activeSettingDefinitions)
         {
@@ -637,13 +637,7 @@ internal static class CompetitiveSkatingConfigRuntime
             return;
         }
 
-        PlayerManager? playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-        if (playerManager == null)
-        {
-            return;
-        }
-
-        foreach (Player player in playerManager.GetPlayers())
+        foreach (Player player in PlayerRegistry.GetPlayers())
         {
             PlayerBody? playerBody = player?.PlayerBody;
             if (playerBody == null)
@@ -679,5 +673,6 @@ internal enum CompetitiveSkatingCompatibilityProfile
 {
     None,
     Legacy,
-    V1041
+    V1041,
+    Opl
 }

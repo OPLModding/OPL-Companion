@@ -166,8 +166,7 @@ public static class ServerConfigManager
 
     public static string GetConfigPath()
     {
-        var assemblyDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppDomain.CurrentDomain.BaseDirectory;
-        return Path.Combine(assemblyDirectory, ConfigFileName);
+        return ServerFileSystemPaths.GetWritableConfigPath(ConfigFileName);
     }
 
     private static ServerBannerConfig ReadOrCreateConfig(string configPath)

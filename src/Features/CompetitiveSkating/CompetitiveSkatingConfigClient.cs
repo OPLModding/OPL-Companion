@@ -26,6 +26,9 @@ internal static class CompetitiveSkatingConfigClient
     private static PendingServerRequestKind pendingServerRequestKind;
     private static int lastStateTickFrame = -1;
 
+    private static NetworkManager? connectionOwner;
+    private static bool draftEdited;
+    private static string pendingRequestId = string.Empty;
     private static CompetitiveSkatingConfigProtocol.State? latestState;
 
     public static bool NeedsUiTick => waitingForServerState || CompetitiveSkatingConfigUI.IsVisible || lastOpenHintState;
@@ -46,6 +49,7 @@ internal static class CompetitiveSkatingConfigClient
         hasPendingSubmitChanges = false;
         hasPendingSaveChanges = false;
         draftSettings = null;
+        pendingRequestId = string.Empty;
         pendingServerRequestKind = PendingServerRequestKind.None;
         lastStateTickFrame = -1;
         latestState = null;
@@ -80,6 +84,8 @@ internal static class CompetitiveSkatingConfigClient
 
         if (!IsConnectedClient())
         {
+            pendingRequestId = string.Empty;
+            UnregisterMessageHandler();
             waitingForServerState = false;
             requestedServerStateAt = 0f;
             isServerAdmin = false;
@@ -116,6 +122,7 @@ internal static class CompetitiveSkatingConfigClient
         if (waitingForServerState && Time.unscaledTime - requestedServerStateAt >= ServerResponseTimeoutSeconds)
         {
             waitingForServerState = false;
+            pendingRequestId = string.Empty;
             pendingServerRequestKind = PendingServerRequestKind.None;
             if (CompetitiveSkatingConfigUI.IsVisible)
             {
@@ -147,21 +154,8 @@ internal static class CompetitiveSkatingConfigClient
             GoaliePracticeMenuUI.Hide();
         }
 
-        if (latestState != null)
-        {
-            ResetDraftToLiveState();
-        }
-        
         CompetitiveSkatingConfigUI.Show();
-        if (latestState != null)
-        {
-            RefreshUi();
-        }
-        else
-        {
-            CompetitiveSkatingConfigUI.ShowLoadingStatus("Loading skating config...");
-        }
-
+        CompetitiveSkatingConfigUI.ShowLoadingStatus("Loading skating config...");
         RequestState();
     }
 
@@ -210,52 +204,23 @@ internal static class CompetitiveSkatingConfigClient
             return;
         }
 
+        draftEdited = true;
         UpdateDirtyFlags();
         RefreshUi();
     }
 
     public static void SubmitDraft()
     {
-        if (latestState?.CanEditSettings != true || draftSettings == null || !hasPendingSubmitChanges)
-        {
-            return;
-        }
-
-        CompetitiveSkatingSettingsData payload = CompetitiveSkatingConfigRuntime.Clone(draftSettings);
-        if (!SendRequest(
-                CompetitiveSkatingConfigProtocol.ActionApplySettings,
-                string.Empty,
-                string.Empty,
-                payload,
-                PendingServerRequestKind.ApplySettings,
-                showOfflineStatus: true))
-        {
-            return;
-        }
-
-        CompetitiveSkatingConfigUI.ShowLoadingStatus("Applying skating config to the live server...");
+        if (latestState?.CanEditSettings == true && draftSettings != null && hasPendingSubmitChanges)
+            SendRequest(CompetitiveSkatingConfigProtocol.ActionApplySettings, string.Empty, string.Empty,
+                draftSettings, PendingServerRequestKind.ApplySettings, showOfflineStatus: true);
     }
 
     public static void SaveDraft()
     {
-        if (latestState?.CanEditSettings != true || draftSettings == null || !hasPendingSaveChanges)
-        {
-            return;
-        }
-
-        CompetitiveSkatingSettingsData payload = CompetitiveSkatingConfigRuntime.Clone(draftSettings);
-        if (!SendRequest(
-                CompetitiveSkatingConfigProtocol.ActionSaveSettings,
-                string.Empty,
-                string.Empty,
-                payload,
-                PendingServerRequestKind.SaveSettings,
-                showOfflineStatus: true))
-        {
-            return;
-        }
-
-        CompetitiveSkatingConfigUI.ShowLoadingStatus("Saving PakSkatingConfig.json...");
+        if (latestState?.CanEditSettings == true && draftSettings != null && hasPendingSaveChanges)
+            SendRequest(CompetitiveSkatingConfigProtocol.ActionSaveSettings, string.Empty, string.Empty,
+                draftSettings, PendingServerRequestKind.SaveSettings, showOfflineStatus: true);
     }
 
     public static void RevertDraft()
@@ -276,8 +241,13 @@ internal static class CompetitiveSkatingConfigClient
             return;
         }
 
-        draftSettings = CompetitiveSkatingConfigRuntime.Clone(latestState.SavedSettings);
-        UpdateDirtyFlags();
+        if (latestState?.ProtocolVersion == CompetitiveSkatingConfigProtocol.CurrentVersion)
+        {
+            SendRequest(CompetitiveSkatingConfigProtocol.ActionReadSaved, string.Empty, string.Empty, null,
+                PendingServerRequestKind.LoadDraft, showOfflineStatus: true);
+            return;
+        }
+        ResetDraftToSavedState();
         RefreshUi();
     }
 
@@ -288,6 +258,7 @@ internal static class CompetitiveSkatingConfigClient
             return;
         }
 
+        draftEdited = true;
         draftSettings = CompetitiveSkatingConfigRuntime.Clone(latestState.DefaultSettings);
         UpdateDirtyFlags();
         RefreshUi();
@@ -300,18 +271,18 @@ internal static class CompetitiveSkatingConfigClient
             return;
         }
 
-        if (!SendRequest(
+        if (latestState?.Provider == SkatingPlugins.Opl)
+        {
+            StageDefaultSettings();
+            return;
+        }
+        SendRequest(
                 CompetitiveSkatingConfigProtocol.ActionResetDefaults,
                 string.Empty,
                 string.Empty,
                 null,
                 PendingServerRequestKind.ResetDefaults,
-                showOfflineStatus: true))
-        {
-            return;
-        }
-
-        CompetitiveSkatingConfigUI.ShowLoadingStatus("Restoring CompetitiveSkating defaults...");
+                showOfflineStatus: true);
     }
 
     private static void HandleHotkeys()
@@ -378,6 +349,10 @@ internal static class CompetitiveSkatingConfigClient
 
         CompetitiveSkatingConfigProtocol.Request request = new CompetitiveSkatingConfigProtocol.Request
         {
+            ProtocolVersion = CompetitiveSkatingConfigProtocol.CurrentVersion,
+            RequestId = Guid.NewGuid().ToString("N"),
+            Provider = latestState?.Provider ?? string.Empty,
+            Revision = latestState?.Revision ?? string.Empty,
             Action = action,
             SettingId = settingId,
             Value = value,
@@ -391,6 +366,12 @@ internal static class CompetitiveSkatingConfigClient
 
         try
         {
+            pendingRequestId = request.RequestId;
+            waitingForServerState = true;
+            requestedServerStateAt = Time.unscaledTime;
+            pendingServerRequestKind = requestKind;
+            if (CompetitiveSkatingConfigUI.IsVisible && action != CompetitiveSkatingConfigProtocol.ActionRequestState)
+                CompetitiveSkatingConfigUI.ShowLoadingStatus("Waiting for the server...");
             using (FastBufferWriter writer = new FastBufferWriter(bytes.Length, Allocator.Temp))
             {
                 writer.WriteBytes(bytes);
@@ -401,26 +382,12 @@ internal static class CompetitiveSkatingConfigClient
                     NetworkDelivery.ReliableFragmentedSequenced);
             }
 
-            waitingForServerState = action == CompetitiveSkatingConfigProtocol.ActionRequestState
-                                 || action == CompetitiveSkatingConfigProtocol.ActionApplySettings
-                                 || action == CompetitiveSkatingConfigProtocol.ActionSaveSettings
-                                 || action == CompetitiveSkatingConfigProtocol.ActionSetValue
-                                 || action == CompetitiveSkatingConfigProtocol.ActionResetDefaults
-                                 || action == CompetitiveSkatingConfigProtocol.ActionReloadConfig;
-            if (waitingForServerState)
-            {
-                requestedServerStateAt = Time.unscaledTime;
-                pendingServerRequestKind = requestKind;
-            }
-            else
-            {
-                pendingServerRequestKind = PendingServerRequestKind.None;
-            }
-
             return true;
         }
         catch (Exception exception)
         {
+            waitingForServerState = false;
+            pendingRequestId = string.Empty;
             Plugin.LogError($"Failed to send skating config request: {exception}");
             pendingServerRequestKind = PendingServerRequestKind.None;
             if (showOfflineStatus)
@@ -434,8 +401,9 @@ internal static class CompetitiveSkatingConfigClient
 
     private static bool EnsureMessageHandlerRegistered()
     {
-        CustomMessagingManager? currentManager = NetworkManager.Singleton?.CustomMessagingManager;
-        if (currentManager == null)
+        var network = NetworkManager.Singleton;
+        CustomMessagingManager? currentManager = network?.CustomMessagingManager;
+        if (network == null || currentManager == null)
         {
             return false;
         }
@@ -450,6 +418,8 @@ internal static class CompetitiveSkatingConfigClient
         try
         {
             currentManager.RegisterNamedMessageHandler(CompetitiveSkatingConfigProtocol.ServerToClientListener, ReceiveServerState);
+            connectionOwner = network;
+            connectionOwner.OnClientDisconnectCallback += OnClientDisconnected;
             registeredMessagingManager = currentManager;
             messageHandlerRegistered = true;
             return true;
@@ -463,8 +433,21 @@ internal static class CompetitiveSkatingConfigClient
         }
     }
 
+    private static void OnClientDisconnected(ulong clientId)
+    {
+        if (connectionOwner == null || clientId != connectionOwner.LocalClientId) return;
+        pendingRequestId = string.Empty;
+        pendingServerRequestKind = PendingServerRequestKind.None;
+        latestState = null;
+        draftSettings = null;
+        waitingForServerState = isServerAdmin = false;
+        if (CompetitiveSkatingConfigUI.IsVisible) CompetitiveSkatingConfigUI.Hide();
+    }
+
     private static void UnregisterMessageHandler()
     {
+        if (connectionOwner != null) connectionOwner.OnClientDisconnectCallback -= OnClientDisconnected;
+        connectionOwner = null;
         if (!messageHandlerRegistered || registeredMessagingManager == null)
         {
             registeredMessagingManager = null;
@@ -498,10 +481,34 @@ internal static class CompetitiveSkatingConfigClient
             }
 
             CompetitiveSkatingConfigProtocol.State? state = JsonConvert.DeserializeObject<CompetitiveSkatingConfigProtocol.State>(json);
-            if (state == null)
+            if (senderClientId != NetworkManager.ServerClientId || state == null)
             {
                 return;
             }
+
+            if (state.ProtocolVersion == CompetitiveSkatingConfigProtocol.CurrentVersion)
+            {
+                if (state.ValuesChanged)
+                {
+                    // Keep an open draft tied to the revision on which the admin based their edits.
+                    if (!waitingForServerState && !draftEdited && CompetitiveSkatingConfigUI.IsVisible) RequestState();
+                    return;
+                }
+                if (state.RefreshRequired)
+                {
+                    if (CompetitiveSkatingConfigUI.IsVisible)
+                    {
+                        CompetitiveSkatingConfigUI.ShowLoadingStatus("Refreshing skating settings...");
+                        RequestState();
+                    }
+                    else RequestStateSilently();
+                    return;
+                }
+                if (!waitingForServerState || state.RequestId != pendingRequestId) return;
+                pendingRequestId = string.Empty;
+            }
+            else if (latestState?.ProtocolVersion == CompetitiveSkatingConfigProtocol.CurrentVersion) return;
+            else if (state.IsModAvailable) state.Provider = SkatingPlugins.Pak;
 
             if (state.IsModAvailable
                 && CompetitiveSkatingConfigRuntime.SetCompatibilityProfile(state.CompatibilityProfile))
@@ -515,7 +522,16 @@ internal static class CompetitiveSkatingConfigClient
             pendingServerRequestKind = PendingServerRequestKind.None;
 
             bool shouldResetDraft = !CompetitiveSkatingConfigUI.IsVisible || !HasPendingChanges;
-            if (completedRequestKind == PendingServerRequestKind.ApplySettings
+            if (completedRequestKind == PendingServerRequestKind.RefreshState || state.StatusKind == "error" || !state.CanEditSettings)
+            {
+                ResetDraftToLiveState();
+            }
+            else if (completedRequestKind == PendingServerRequestKind.LoadDraft)
+            {
+                if (state.SavedAvailable) ResetDraftToSavedState();
+                else UpdateDirtyFlags();
+            }
+            else if (completedRequestKind == PendingServerRequestKind.ApplySettings
                 || completedRequestKind == PendingServerRequestKind.ResetDefaults
                 || completedRequestKind == PendingServerRequestKind.ReloadConfig)
             {
@@ -575,7 +591,7 @@ internal static class CompetitiveSkatingConfigClient
 
     private static bool IsChatFocused()
     {
-        UIChat? chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
+        UIChat? chat = CompanionUI.View<UIChat>();
         return chat != null && chat.IsFocused;
     }
 
@@ -589,6 +605,7 @@ internal static class CompetitiveSkatingConfigClient
 
     private static void ResetDraftToLiveState()
     {
+        draftEdited = false;
         if (latestState == null)
         {
             draftSettings = null;
@@ -603,6 +620,7 @@ internal static class CompetitiveSkatingConfigClient
 
     private static void ResetDraftToSavedState()
     {
+        draftEdited = true;
         if (latestState == null)
         {
             draftSettings = null;
@@ -625,7 +643,8 @@ internal static class CompetitiveSkatingConfigClient
         }
 
         hasPendingSubmitChanges = !CompetitiveSkatingConfigRuntime.AreEquivalent(draftSettings, latestState.Settings);
-        hasPendingSaveChanges = !CompetitiveSkatingConfigRuntime.AreEquivalent(draftSettings, latestState.SavedSettings);
+        hasPendingSaveChanges = (latestState.ProtocolVersion == 0 || latestState.SavedAvailable) &&
+            !CompetitiveSkatingConfigRuntime.AreEquivalent(draftSettings, latestState.SavedSettings);
     }
 
     private static void RefreshUi()
@@ -660,6 +679,7 @@ internal static class CompetitiveSkatingConfigClient
     {
         None,
         RefreshState,
+        LoadDraft,
         ApplySettings,
         SaveSettings,
         ResetDefaults,

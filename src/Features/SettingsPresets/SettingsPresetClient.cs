@@ -29,6 +29,7 @@ internal static class SettingsPresetClient
 
     public static void Shutdown()
     {
+        SettingsPresetTabUI.Remove();
         toggleAction?.Disable();
         toggleAction?.Dispose();
         toggleAction = null;
@@ -157,7 +158,7 @@ internal static class SettingsPresetClient
     {
         try
         {
-            UISettings? settings = MonoBehaviourSingleton<UIManager>.Instance?.Settings;
+            UISettings? settings = CompanionUI.View<UISettings>();
             if (settings != null)
             {
                 SettingsPresetTabUI.Inject(settings);
@@ -271,17 +272,17 @@ internal static class SettingsPresetClient
     {
         try
         {
-            UIManager? uiManager = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager? uiManager = CompanionUI.Manager;
             if (uiManager == null)
             {
                 return false;
             }
 
-            if (uiManager.Chat?.IsFocused == true
-                || uiManager.Settings?.IsVisible == true
-                || uiManager.Appearance?.IsVisible == true
-                || uiManager.MainMenu?.IsVisible == true
-                || uiManager.PauseMenu?.IsVisible == true
+            if (CompanionUI.View<UIChat>()?.IsFocused == true
+                || CompanionUI.View<UISettings>()?.IsVisible == true
+                || CompanionUI.View<UIAppearance>()?.IsVisible == true
+                || CompanionUI.View<UIMainMenu>()?.IsVisible == true
+                || CompanionUI.View<UIPauseMenu>()?.IsVisible == true
                 || MessageBoardUI.IsVisible
                 || GoaliePracticeMenuUI.IsVisible
                 || CompetitiveSkatingConfigUI.IsVisible

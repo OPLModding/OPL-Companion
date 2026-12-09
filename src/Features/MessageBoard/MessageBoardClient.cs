@@ -387,7 +387,7 @@ internal static class MessageBoardClient
 
     private static bool IsChatFocused()
     {
-        UIChat? chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
+        UIChat? chat = CompanionUI.View<UIChat>();
         return chat != null && chat.IsFocused;
     }
 }

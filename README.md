@@ -1,6 +1,14 @@
 # OPL Companion
 
-OPL Companion is a Puck plugin providing OPL server companion features, including server-browser presentation, message-board and settings tools, competitive skating configuration, zone overlays, and administrator-controlled trophy displays.
+OPL Companion is a Puck plugin providing OPL server companion features, including server-browser presentation, message-board and settings tools, competitive skating configuration, zone overlays, goalie practice controls, and optional administrator-controlled trophy displays.
+
+## Competitive skating admin panel
+
+Listed server admins can open F3 to edit skating settings when the server enables the panel. The integration label shows which server plugin supplies the live values. OPL Skating provides 35 controls and owns its startup settings in `config/OPLSkating.json`. Supported standalone PakCompetitiveSkating versions use `PakSkatingConfig.json`.
+
+Moving a slider edits a local draft. **Default** stages the plugin defaults, **Load** stages saved values, **Submit** applies the draft to live gameplay, and **Save** writes it to disk. Reopen F3 to refresh a draft after another admin changes the settings.
+
+If neither plugin is available, F3 hides the editor. CompetitiveAdjustments manages its embedded skating through F4. When using OPL Skating, leave **Enable CompetitiveSkating** off in F4 to avoid applying skating twice.
 
 ## OPL Arena integration
 
@@ -19,15 +27,15 @@ effects are disabled; TRL textures remain available in the Locker Room.
 Changing the toggle displays `Changes will be reflected next time you enter a
 server`. The arena selection is refreshed for the next arena load.
 
-The client output includes `SydneyTLANArena.json` and the `AssetBundles`
-directory beside `OPLServerBanners.dll`. The TLAN Arena workshop mod remains a
-required dependency. Remove or disable the standalone `SydneyTLANArena` plugin
+The client output includes `SydneyTLANArena.json`, `TLANArena_Defaults.json`, and
+the `AssetBundles/` directory beside `OPLServerBanners.dll`. The TLAN Arena
+Workshop mod is required for the arena integration. Remove or disable the standalone `SydneyTLANArena` plugin
 when using this integrated build so its Harmony hooks and settings UI are not
 loaded twice.
 
 ## Trophy commands
 
-Only Steam IDs listed by the Puck server's `admin_steam_ids.json` can use these commands:
+The optional `TrophyCommands` build enables the cup displays. The normal Release build leaves them disabled. Only Steam IDs listed by the Puck server's `admin_steam_ids.json` can use these commands:
 
 | Command | Behaviour |
 | --- | --- |
@@ -38,22 +46,15 @@ The active cup remains visible through game-phase changes until it is toggled of
 
 ## Build
 
-Requirements:
-
-- Puck installed locally.
-- .NET SDK with .NET Framework 4.8 targeting support.
-- The Puck/DomaWaterBottle reference assemblies available at the relative path used by `OPLServerBanners.csproj`.
-
-Build the production configuration:
+Build from the repository root with a .NET SDK and a B1572.4 Puck client installation. The project targets .NET Framework 4.8 and uses the assemblies included with Puck.
 
 ```powershell
 dotnet build OPLServerBanners.csproj -c TrophyCommands
 ```
 
-The project copies the DLL and `assets/trophies/s4_trophies` bundle to the configured Puck client and dedicated-server plugin folders. Those absolute destinations are defined in `OPLServerBanners.csproj`; update them for a different Puck installation.
+Use `-c Release` in place of `-c TrophyCommands` to build with cup commands disabled. If Puck is installed outside the default Windows Steam library, append `-p:PuckInstallDir="<Puck install directory>"`.
 
-The client-only OPL Arena files are copied to the same client plugin directory:
-`SydneyTLANArena.json` and `AssetBundles/`.
+The DLL and accompanying files are written to the build output directory. To also install them, append `-p:DeployOnBuild=true` and `-p:CompanionPluginDir="<path to Plugins/OPLServerBanners>"`. The build creates the `B1572/` subfolder there.
 
 The integrated goalie speed cap is configured in `serverconfig.json`:
 
@@ -69,33 +70,39 @@ When an older `serverconfig.json` is loaded, OPL upgrades it in place by adding 
 
 ## Install
 
-For normal local-plugin installation, place these files in
-`Puck/Plugins/OPLServerBanners/` on both the client and dedicated server:
+For local plugin installation, use `Plugins/OPLServerBanners/B1572/` within the Puck client or dedicated-server directory. The same DLL runs on both. The build includes these shared files:
 
 ```text
-OPLServerBanners.dll
-serverconfig.json
-Assets/Trophies/s4_trophies
+B1572/
+  OPLServerBanners.dll
+  serverconfig.json
+  MessageBoard/
 ```
 
-On the client, also install `SydneyTLANArena.json` and the OPL Arena
-`AssetBundles/` directory beside the DLL.
+On the client, also install `SydneyTLANArena.json`, `TLANArena_Defaults.json`, and the OPL Arena `AssetBundles/` directory beside the DLL. Dedicated servers can omit all three. For the `TrophyCommands` build, also install `Assets/Trophies/s4_trophies` under `B1572/` on both the client and server.
 
-Restart Puck/the dedicated server after updating the plugin. Live servers using the Steam Workshop version must also receive the updated workshop build.
+Restart Puck or the dedicated server after updating the plugin. Servers using the Steam Workshop version must also receive the updated Workshop build.
+
+Companion stores its writable `serverconfig.json` and `SydneyTLANArena.json` in `config/OPLServerBanners/` under the game directory. If a file is missing, Companion first looks for an existing copy in the plugin folder one level above `B1572/`. Clients also check the root of the Companion Workshop item. If no existing copy is found, Companion uses the packaged default. The message board uses the game-root `MessageBoard/` directory.
 
 ### Steam Workshop client installation
 
 The Workshop package is also a native client code mod. It contains the same
-`OPLServerBanners.dll` as the local build, and Puck's Workshop loader discovers
-its `IPuckPlugin` entrypoint from the item directory. Subscribe to Workshop
-item `3726105987`, enable it in Puck's mod manager, and enable the `OPL ARENA`
-option in Settings > Game. The arena bundle, configuration, and runtime
-effects are then loaded from the Workshop item directory; no local
-`Puck/Plugins/OPLServerBanners` copy is required for the client.
+`OPLServerBanners.dll` as the local build. Subscribe to Workshop item
+`3726105987` and enable it in Puck's mod manager. Puck loads the plugin and
+arena bundle from the item, so a separate local installation is unnecessary.
+To use the OPL Arena, also enable the TLAN Arena mod and the `OPL ARENA`
+option under `Settings > Game`.
 
 If both a local copy and the Workshop copy are present, Companion detects the
 second assembly path and makes that instance a no-op, preventing duplicate
 Harmony patches and duplicate arena effects.
+
+When packaging Companion for the Workshop, place the `B1572/` directory at the root of the item.
+
+### Testing an unpublished build
+
+Enable the local Companion plugin and disable the Workshop copy. If clients will use the local build to join a test server, set `requireWorkshopModForClients` to `false` in the server's writable Companion configuration. Also check the server's own required-mod list, which Puck enforces separately.
 
 ## Assets
 

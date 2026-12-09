@@ -358,17 +358,11 @@ internal static class TlanSydneyAdapter
             return false;
         }
 
-        FieldInfo silhouetteToggleField = AccessTools.Field(settingsObject.GetType(), "showPuckSilhouetteToggle");
-        Toggle silhouetteToggle = silhouetteToggleField == null
-            ? null
-            : silhouetteToggleField.GetValue(settingsObject) as Toggle;
-        VisualElement silhouetteRow = silhouetteToggle == null
-            ? null
-            : FindNamedAncestor(silhouetteToggle, "ShowPuckSilhouetteToggle");
-        if (silhouetteRow == null)
-        {
-            silhouetteRow = silhouetteToggle;
-        }
+        if (gameTab.Q<VisualElement>("SydneyTLANArenaOplToggle") != null)
+            return true;
+
+        VisualElement silhouetteRow = gameTab.Q<VisualElement>("ShowPuckSilhouetteToggle");
+        Toggle silhouetteToggle = silhouetteRow as Toggle ?? silhouetteRow?.Q<Toggle>();
 
         VisualElement rowParent = silhouetteRow == null ? null : silhouetteRow.parent;
         if (silhouetteToggle != null && rowParent != null)
@@ -468,21 +462,6 @@ internal static class TlanSydneyAdapter
         return ReferenceEquals(row.parent, root) ? row : null;
     }
 
-    private static VisualElement FindNamedAncestor(VisualElement element, string name)
-    {
-        VisualElement current = element;
-        while (current != null)
-        {
-            if (string.Equals(current.name, name, StringComparison.Ordinal))
-            {
-                return current;
-            }
-            current = current.parent;
-        }
-
-        return null;
-    }
-
     private static void CopyClassList(VisualElement source, VisualElement destination)
     {
         if (source == null || destination == null)
@@ -567,21 +546,7 @@ internal static class TlanSydneyAdapter
 
     private static void AddOplArenaChangeChatMessage()
     {
-        ChatManager chatManager = ChatManager.Instance;
-        if (chatManager == null)
-        {
-            Debug.LogWarning("[SydneyTLANArena] Could not display the OPL ARENA change message because ChatManager is unavailable.");
-            return;
-        }
-
-        chatManager.AddChatMessage(new ChatMessage
-        {
-            Content = "Changes will be reflected next time you enter a server",
-            Timestamp = Utils.GetTimestamp(),
-            IsQuickChat = false,
-            IsTeamChat = false,
-            IsSystem = true
-        });
+        EventManager.Trigger(new ChatMessageReceived(ChatMessage.CreateSystem("Changes will be reflected next time you enter a server")));
     }
 
     private static void RestoreTlanAssetsAfterDisable()
@@ -1069,22 +1034,11 @@ internal static class TlanSydneyAdapter
 
     private static string GetTlanSkyboxBundlePath()
     {
-        string puckDirectory = null;
-        string pluginDirectory = Path.GetDirectoryName(typeof(TlanSydneyAdapter).Assembly.Location);
-        if (!string.IsNullOrEmpty(pluginDirectory))
-        {
-            puckDirectory = Path.GetFullPath(Path.Combine(pluginDirectory, "..", ".."));
-        }
-        if (string.IsNullOrEmpty(puckDirectory) && !string.IsNullOrEmpty(Application.dataPath))
-        {
-            puckDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        }
-        if (string.IsNullOrEmpty(puckDirectory))
-        {
+        var mod = ModManager.GetModById("3739199569");
+        if (mod == null || string.IsNullOrEmpty(mod.ContentPath))
             return null;
-        }
 
-        return Path.Combine(puckDirectory, "..", "..", "workshop", "content", "2994020", "3739199569", "AssetBundles", "tlanskybox");
+        return Path.Combine(mod.ContentPath, "AssetBundles", "tlanskybox");
     }
 
     private static void UnloadTlanSkyboxBundle()
@@ -1360,7 +1314,7 @@ internal static class TlanSydneyAdapter
 
         try
         {
-            MethodInfo initialize = AccessTools.Method(typeof(UISettings), "Initialize", new[] { typeof(VisualElement) });
+            MethodInfo initialize = AccessTools.Method(typeof(UISettings), "Initialize", Type.EmptyTypes);
             if (initialize == null)
             {
                 return;
@@ -1992,8 +1946,7 @@ internal static class TlanSydneyAdapter
         SydneyAdapterConfig config = new SydneyAdapterConfig();
         try
         {
-            string pluginDirectory = Path.GetDirectoryName(typeof(TlanSydneyAdapter).Assembly.Location);
-            string configPath = Path.Combine(pluginDirectory, "SydneyTLANArena.json");
+            string configPath = ServerFileSystemPaths.GetWritableConfigPath("SydneyTLANArena.json");
             if (File.Exists(configPath))
             {
                 string json = File.ReadAllText(configPath);
@@ -2035,9 +1988,19 @@ internal static class TlanSydneyAdapter
     {
         try
         {
-            string pluginDirectory = Path.GetDirectoryName(typeof(TlanSydneyAdapter).Assembly.Location);
-            string configPath = Path.Combine(pluginDirectory, "SydneyTLANArena.json");
-            File.WriteAllText(configPath, JsonUtility.ToJson(config, true));
+            string configPath = ServerFileSystemPaths.GetWritableConfigPath("SydneyTLANArena.json");
+            var settings = File.Exists(configPath)
+                ? System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement>>(File.ReadAllText(configPath))
+                : null;
+            if (settings == null)
+            {
+                File.WriteAllText(configPath, JsonUtility.ToJson(config, true));
+                return;
+            }
+            using var value = System.Text.Json.JsonDocument.Parse(config.oplArenaEnabled ? "true" : "false");
+            settings["oplArenaEnabled"] = value.RootElement.Clone();
+            File.WriteAllText(configPath, System.Text.Json.JsonSerializer.Serialize(settings,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception ex)
         {
@@ -2050,14 +2013,7 @@ internal static class TlanSydneyAdapter
         TlanMenuRenderConfig config = new TlanMenuRenderConfig();
         try
         {
-            string pluginDirectory = Path.GetDirectoryName(typeof(TlanSydneyAdapter).Assembly.Location);
-            string puckDirectory = Path.GetFullPath(Path.Combine(pluginDirectory, "..", ".."));
-            string configPath = Path.Combine(puckDirectory, "config", "TLANArena", "client.json");
-            if (!File.Exists(configPath) && !string.IsNullOrEmpty(Application.dataPath))
-            {
-                string applicationPuckDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-                configPath = Path.Combine(applicationPuckDirectory, "config", "TLANArena", "client.json");
-            }
+            string configPath = Path.Combine(ServerFileSystemPaths.GetConfigDirectoryPath(), "TLANArena", "client.json");
             if (File.Exists(configPath))
             {
                 TlanMenuRenderConfig loaded = JsonUtility.FromJson<TlanMenuRenderConfig>(File.ReadAllText(configPath));
@@ -2280,6 +2236,9 @@ internal static class TlanSydneyAdapter
         _runtimeSun = null;
         _nextRuntimeSunSearch = 0f;
         _sydneyPrefab = null;
+        var settings = CompanionUI.View<UISettings>()?.View;
+        (settings?.Q<VisualElement>("SydneyTLANArenaOplToggleRow") ??
+            settings?.Q<VisualElement>("SydneyTLANArenaOplToggle"))?.RemoveFromHierarchy();
         _settingsToggleAdded = false;
         _settingsPatchInstalled = false;
 
@@ -3483,9 +3442,6 @@ internal sealed class SydneyLampGlow : MonoBehaviour
 
 internal sealed class SydneyGoalSirenController : MonoBehaviour
 {
-    private const string GoalScoredEvent = "Event_Everyone_OnGoalScored";
-    private const string GameStateChangedEvent = "Event_Everyone_OnGameStateChanged";
-    private const string ServerChatCommandEvent = "Event_Server_OnChatCommand";
     private const float SydneyReplayGoalLine = 40f;
     private const float PhasePollInterval = 0.1f;
     private static SydneyGoalSirenController _activeController;
@@ -3537,9 +3493,9 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Replaced the previous goal-light controller after TLAN respawned the arena.");
         }
 
-        EventManager.AddEventListener(GoalScoredEvent, OnGoalScored);
-        EventManager.AddEventListener(GameStateChangedEvent, OnGameStateChanged);
-        EventManager.AddEventListener(ServerChatCommandEvent, OnServerChatCommand);
+        EventManager.Subscribe<GoalScored>(OnGoalScored);
+        EventManager.Subscribe<GameStateChanged>(OnGameStateChanged);
+        EventManager.Subscribe<ChatCommandReceived>(OnServerChatCommand);
         _subscribed = true;
         _gameStateSubscribed = true;
         _chatSubscribed = true;
@@ -3599,13 +3555,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
     private void UpdatePhaseState()
     {
-        GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-        if (gameManager == null)
-        {
-            return;
-        }
 
-        GamePhase currentPhase = gameManager.Phase;
+        GamePhase currentPhase = GlobalStateManager.GameState.Phase;
         if (_lastPhase == GamePhase.Warmup && currentPhase != GamePhase.Warmup &&
             (_manualOverride || _manualPeriodLightState))
         {
@@ -3660,14 +3611,9 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         _lastPhase = currentPhase;
     }
 
-    private void OnGameStateChanged(Dictionary<string, object> payload)
+    private void OnGameStateChanged(GameStateChanged payload)
     {
-        if (payload == null || !payload.TryGetValue("newGameState", out object stateValue) || !(stateValue is GameState))
-        {
-            return;
-        }
-
-        GameState state = (GameState)stateValue;
+        GameState state = payload.NewGameState;
         if (state.Phase == GamePhase.Replay && _lastPhase != GamePhase.Replay)
         {
             UpdatePhaseState();
@@ -3681,19 +3627,12 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             return;
         }
 
-        GameManager gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-        if (gameManager == null || gameManager.Phase != GamePhase.Replay)
+        if (GlobalStateManager.GameState.Phase != GamePhase.Replay)
         {
             return;
         }
 
-        PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-        if (puckManager == null)
-        {
-            return;
-        }
-
-        List<Puck> replayPucks = puckManager.GetReplayPucks();
+        IReadOnlyList<Puck> replayPucks = PuckRegistry.GetReplayPucks();
         for (int i = 0; i < replayPucks.Count; i++)
         {
             Puck replayPuck = replayPucks[i];
@@ -3739,19 +3678,15 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         }
     }
 
-    private void OnServerChatCommand(Dictionary<string, object> payload)
+    private void OnServerChatCommand(ChatCommandReceived payload)
     {
-        if (payload != null && payload.TryGetValue("command", out object commandValue))
-        {
-            HandleWarmupCommand(commandValue as string);
-        }
+        HandleWarmupCommand(payload.Command + " " + string.Join(" ", payload.Args));
     }
 
     private void HandleWarmupCommand(string content)
     {
         if (string.IsNullOrWhiteSpace(content) ||
-            NetworkBehaviourSingleton<GameManager>.Instance == null ||
-            NetworkBehaviourSingleton<GameManager>.Instance.Phase != GamePhase.Warmup)
+            GlobalStateManager.GameState.Phase != GamePhase.Warmup)
         {
             return;
         }
@@ -3806,7 +3741,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         Debug.Log("[SydneyTLANArena] Warmup green end-of-period light override " + (enabled ? "enabled on both ends." : "disabled on both ends."));
     }
 
-    private void OnGoalScored(Dictionary<string, object> payload)
+    private void OnGoalScored(GoalScored payload)
     {
         int scoredEnd = DetermineScoredEnd(payload);
         if (scoredEnd == 0)
@@ -3831,38 +3766,11 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         }
     }
 
-    private static int DetermineScoredEnd(Dictionary<string, object> payload)
+    private static int DetermineScoredEnd(GoalScored goal)
     {
-        if (payload != null && payload.TryGetValue("puck", out object puckValue))
-        {
-            Puck puck = puckValue as Puck;
-            if (!ReferenceEquals(puck, null))
-            {
-                PropertyInfo transformProperty = typeof(Puck).GetProperty("transform", BindingFlags.Instance | BindingFlags.Public);
-                Transform puckTransform = transformProperty == null ? null : transformProperty.GetValue(puck, null) as Transform;
-                if (puckTransform != null && Mathf.Abs(puckTransform.position.z) > 5f)
-                {
-                    return puckTransform.position.z > 0f ? 1 : -1;
-                }
-            }
-        }
-
-        // The game places Blue's goal at +Z and Red's goal at -Z. A goal scored
-        // by Red therefore enters the +Z goal, and vice versa.
-        if (payload != null && payload.TryGetValue("byTeam", out object teamValue))
-        {
-            string teamName = teamValue == null ? string.Empty : teamValue.ToString();
-            if (teamName.IndexOf("Red", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return 1;
-            }
-            if (teamName.IndexOf("Blue", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return -1;
-            }
-        }
-
-        return 0;
+        if (goal.Puck && Mathf.Abs(goal.Puck.transform.position.z) > 5f)
+            return goal.Puck.transform.position.z > 0f ? 1 : -1;
+        return goal.ByTeam == PlayerTeam.Red ? 1 : goal.ByTeam == PlayerTeam.Blue ? -1 : 0;
     }
 
     private static Renderer FindRenderer(GameObject root, string objectName)
@@ -3888,17 +3796,17 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     {
         if (_subscribed)
         {
-            EventManager.RemoveEventListener(GoalScoredEvent, OnGoalScored);
+            EventManager.Unsubscribe<GoalScored>(OnGoalScored);
             _subscribed = false;
         }
         if (_gameStateSubscribed)
         {
-            EventManager.RemoveEventListener(GameStateChangedEvent, OnGameStateChanged);
+            EventManager.Unsubscribe<GameStateChanged>(OnGameStateChanged);
             _gameStateSubscribed = false;
         }
         if (_chatSubscribed)
         {
-            EventManager.RemoveEventListener(ServerChatCommandEvent, OnServerChatCommand);
+            EventManager.Unsubscribe<ChatCommandReceived>(OnServerChatCommand);
             _chatSubscribed = false;
         }
 

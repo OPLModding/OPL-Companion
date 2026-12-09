@@ -216,7 +216,7 @@ internal static class MessageBoardContentManager
 
     private static string GetLegacyBoardDirectoryPath()
     {
-        return Path.Combine(ServerFileSystemPaths.GetPluginDirectoryPath(), FolderName);
+        return ServerFileSystemPaths.GetLegacyContentPath(FolderName);
     }
 
     private static void CopyDirectoryContentsIfMissing(string sourceDirectoryPath, string targetDirectoryPath)

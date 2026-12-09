@@ -16,7 +16,6 @@ internal static class GoalieWarmupPuckTracking
     private const float ConeHalfAngleDegrees = 45f;
     private const float MaxGoaliePuckRange = 20f;
     private const float CycleCooldownSeconds = 0.15f;
-    private const float ControlsRebindInputDebounceSeconds = 0.12f;
     private const float NativeCycleRegistrationRetrySeconds = 1f;
     private const float CandidateRefreshIntervalSeconds = 0.12f;
     private const string DefaultCycleBindingPath = "<Keyboard>/f10";
@@ -28,13 +27,10 @@ internal static class GoalieWarmupPuckTracking
     private static readonly float ConeDotMinimum = Mathf.Cos(ConeHalfAngleDegrees * Mathf.Deg2Rad);
     private static readonly float MaxGoaliePuckRangeSqr = MaxGoaliePuckRange * MaxGoaliePuckRange;
     private static readonly List<PuckCandidate> Candidates = new();
-    private static readonly FieldInfo? UiSettingsSettingsField = typeof(UISettings).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? UiSettingsActionMapField = typeof(UISettings).GetField("actionNameKeyBindFieldMap", BindingFlags.Instance | BindingFlags.NonPublic);
 
     private static InputAction? cycleAction;
     private static bool isListeningForCycleKey;
-    private static bool isListeningForControlsCycleKeyBind;
-    private static float controlsCycleKeyBindStartedAt;
     private static Puck? selectedPuckCache;
     private static ulong? selectedPuckNetworkObjectId;
     private static float lastCycleAt;
@@ -50,28 +46,33 @@ internal static class GoalieWarmupPuckTracking
     public static void ApplyPatches(Harmony harmony)
     {
         harmony.CreateClassProcessor(typeof(UISettingsInitializePatch)).Patch();
-        harmony.CreateClassProcessor(typeof(InputManagerRebindButtonInteractivelyPatch)).Patch();
         harmony.CreateClassProcessor(typeof(PlayerInputUpdateLookAnglePatch)).Patch();
     }
 
     public static void Initialize()
     {
         RecreateCycleAction();
-        EventManager.AddEventListener("Event_OnKeyBindsSaved", Event_OnKeyBindsSaved);
-        EventManager.AddEventListener("Event_OnKeyBindRebindComplete", Event_OnKeyBindRebindComplete);
+        EnsureControlsRowInjected();
+        EventManager.Subscribe<KeyBindsSaved>(Event_OnKeyBindsSaved);
+        EventManager.Subscribe<KeyBindRebindComplete>(Event_OnKeyBindRebindComplete);
     }
 
     public static void Shutdown()
     {
-        EventManager.RemoveEventListener("Event_OnKeyBindsSaved", Event_OnKeyBindsSaved);
-        EventManager.RemoveEventListener("Event_OnKeyBindRebindComplete", Event_OnKeyBindRebindComplete);
+        EventManager.Unsubscribe<KeyBindsSaved>(Event_OnKeyBindsSaved);
+        EventManager.Unsubscribe<KeyBindRebindComplete>(Event_OnKeyBindRebindComplete);
+        var settings = CompanionUI.View<UISettings>();
+        if (settings != null)
+        {
+            settings.View?.Q<VisualElement>(CycleRowName)?.RemoveFromHierarchy();
+            if (UiSettingsActionMapField?.GetValue(settings) is Dictionary<string, KeyBindField> map)
+                map.Remove(CycleActionName);
+        }
         UnregisterNativeCycleAction();
         cycleAction?.Disable();
         cycleAction?.Dispose();
         cycleAction = null;
         isListeningForCycleKey = false;
-        isListeningForControlsCycleKeyBind = false;
-        controlsCycleKeyBindStartedAt = 0f;
         selectedPuckCache = null;
         selectedPuckNetworkObjectId = null;
         lastCycleAt = 0f;
@@ -96,11 +97,6 @@ internal static class GoalieWarmupPuckTracking
         {
             HandleCycleKeyListening();
         }
-
-        if (isListeningForControlsCycleKeyBind)
-        {
-            HandleControlsCycleKeyBindListening();
-        }
     }
 
     public static void StartListeningForCycleKey()
@@ -113,19 +109,17 @@ internal static class GoalieWarmupPuckTracking
     public static void CancelCycleKeyListening()
     {
         isListeningForCycleKey = false;
-        CancelControlsCycleKeyBindListening(false);
     }
 
-    private static void Event_OnKeyBindsSaved(Dictionary<string, object> message)
+    private static void Event_OnKeyBindsSaved(KeyBindsSaved message)
     {
         SyncConfigFromNativeKeyBind();
         EnsureControlsRowInjected();
     }
 
-    private static void Event_OnKeyBindRebindComplete(Dictionary<string, object> message)
+    private static void Event_OnKeyBindRebindComplete(KeyBindRebindComplete message)
     {
-        if (message.TryGetValue("actionName", out object actionName)
-            && string.Equals(actionName as string, CycleActionName, StringComparison.Ordinal))
+        if (string.Equals(message.ActionName, CycleActionName, StringComparison.Ordinal))
         {
             SyncConfigFromNativeKeyBind();
         }
@@ -163,8 +157,8 @@ internal static class GoalieWarmupPuckTracking
 
         Quaternion targetRotation = Quaternion.LookRotation(toPuck);
         Quaternion localRotation = Quaternion.Inverse(currentPlayerBody.transform.rotation) * targetRotation;
-        Vector3 targetAngle = Utils.WrapEulerAngles(localRotation.eulerAngles);
-        targetAngle = Utils.Vector2Clamp(targetAngle, playerInput.MinimumLookAngle, playerInput.MaximumLookAngle);
+        Vector3 targetAngle = VectorMath.WrapEulerAngles(localRotation.eulerAngles);
+        targetAngle = VectorMath.Vector2Clamp(targetAngle, playerInput.MinimumLookAngle, playerInput.MaximumLookAngle);
         playerInput.LookAngleInput.ClientValue = Vector3.LerpUnclamped((Vector3)playerInput.LookAngleInput.ClientValue, targetAngle, deltaTime * 10f);
         return true;
     }
@@ -187,8 +181,7 @@ internal static class GoalieWarmupPuckTracking
             return false;
         }
 
-        GameManager? gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-        if (gameManager == null || gameManager.Phase != GamePhase.Warmup)
+        if (GlobalStateManager.GameState.Phase != GamePhase.Warmup)
         {
             return false;
         }
@@ -219,8 +212,7 @@ internal static class GoalieWarmupPuckTracking
     {
         selectedPuck = null;
 
-        PuckManager? puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
-        if (puckManager == null || player.PlayerBody == null)
+        if (player.PlayerBody == null)
         {
             return false;
         }
@@ -232,7 +224,7 @@ internal static class GoalieWarmupPuckTracking
             return true;
         }
 
-        List<Puck> pucks = puckManager.GetPucks(false);
+        IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks(false);
         if (!cyclePressed && TryFindPuckByNetworkObjectId(pucks, selectedPuckNetworkObjectId, out selectedPuck))
         {
             nextCandidateRefreshAt = Time.unscaledTime + CandidateRefreshIntervalSeconds;
@@ -329,7 +321,7 @@ internal static class GoalieWarmupPuckTracking
     }
 
     private static bool TryFindNearestCandidate(
-        List<Puck> pucks,
+        IReadOnlyList<Puck> pucks,
         Vector3 origin,
         Vector3 forward,
         out Puck? selectedPuck)
@@ -384,7 +376,7 @@ internal static class GoalieWarmupPuckTracking
         selectedPuckNetworkObjectId = puck?.NetworkObjectId;
     }
 
-    private static bool TryFindPuckByNetworkObjectId(List<Puck> pucks, ulong? networkObjectId, out Puck? puck)
+    private static bool TryFindPuckByNetworkObjectId(IReadOnlyList<Puck> pucks, ulong? networkObjectId, out Puck? puck)
     {
         puck = null;
         if (!networkObjectId.HasValue)
@@ -573,190 +565,10 @@ internal static class GoalieWarmupPuckTracking
             StoreCycleKeyBind(null, bindingPath, string.Empty);
             SettingsPresetStore.Save();
             RecreateCycleAction();
-            InputManager.SaveKeyBinds();
+            CompanionInput.SaveKeyBinds();
             isListeningForCycleKey = false;
             return;
         }
-    }
-
-    private static void StartControlsCycleKeyBindListening()
-    {
-        try
-        {
-            EnsureNativeCycleActionRegistered();
-            SettingsPresetClient.CancelToggleKeyListening();
-            isListeningForCycleKey = false;
-            isListeningForControlsCycleKeyBind = true;
-            controlsCycleKeyBindStartedAt = Time.unscaledTime;
-            cycleAction?.Disable();
-
-            Plugin.Log($"Rebinding {CycleActionName} with custom scroll-aware listener.");
-            EventManager.TriggerEvent("Event_OnKeyBindRebindStart", new Dictionary<string, object>
-            {
-                { "actionName", CycleActionName },
-                { "isComposite", false }
-            });
-        }
-        catch (Exception exception)
-        {
-            isListeningForControlsCycleKeyBind = false;
-            cycleAction?.Enable();
-            Plugin.LogError($"Failed to start goalie cycle keybind listener: {exception}");
-        }
-    }
-
-    private static void HandleControlsCycleKeyBindListening()
-    {
-        Keyboard? keyboard = Keyboard.current;
-        if (keyboard != null && ((ButtonControl)keyboard.escapeKey).wasPressedThisFrame)
-        {
-            CancelControlsCycleKeyBindListening(true);
-            return;
-        }
-
-        if (Time.unscaledTime - controlsCycleKeyBindStartedAt < ControlsRebindInputDebounceSeconds)
-        {
-            return;
-        }
-
-        if (TryReadControlsCycleBinding(out string bindingPath))
-        {
-            CompleteControlsCycleKeyBind(bindingPath);
-        }
-    }
-
-    private static void CancelControlsCycleKeyBindListening(bool triggerEvent)
-    {
-        if (!isListeningForControlsCycleKeyBind)
-        {
-            return;
-        }
-
-        isListeningForControlsCycleKeyBind = false;
-        controlsCycleKeyBindStartedAt = 0f;
-        cycleAction?.Enable();
-
-        if (!triggerEvent)
-        {
-            return;
-        }
-
-        Plugin.Log($"Rebinding {CycleActionName} was cancelled.");
-        EventManager.TriggerEvent("Event_OnKeyBindRebindCancel", new Dictionary<string, object>
-        {
-            { "actionName", CycleActionName }
-        });
-    }
-
-    private static bool TryReadControlsCycleBinding(out string bindingPath)
-    {
-        bindingPath = string.Empty;
-
-        Mouse? mouse = Mouse.current;
-        if (mouse != null)
-        {
-            float scrollY = mouse.scroll.ReadValue().y;
-            if (scrollY > 0.01f)
-            {
-                bindingPath = "<Mouse>/scroll/up";
-                return true;
-            }
-
-            if (scrollY < -0.01f)
-            {
-                bindingPath = "<Mouse>/scroll/down";
-                return true;
-            }
-
-            if (((ButtonControl)mouse.leftButton).wasPressedThisFrame)
-            {
-                bindingPath = "<Mouse>/leftButton";
-                return true;
-            }
-
-            if (((ButtonControl)mouse.rightButton).wasPressedThisFrame)
-            {
-                bindingPath = "<Mouse>/rightButton";
-                return true;
-            }
-
-            if (((ButtonControl)mouse.middleButton).wasPressedThisFrame)
-            {
-                bindingPath = "<Mouse>/middleButton";
-                return true;
-            }
-        }
-
-        Keyboard? keyboard = Keyboard.current;
-        if (keyboard == null || !((ButtonControl)keyboard.anyKey).wasPressedThisFrame)
-        {
-            return false;
-        }
-
-        foreach (KeyControl key in keyboard.allKeys)
-        {
-            if (ReferenceEquals(key, keyboard.escapeKey) || !((ButtonControl)key).wasPressedThisFrame)
-            {
-                continue;
-            }
-
-            bindingPath = "<Keyboard>/" + key.name;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static void CompleteControlsCycleKeyBind(string bindingPath)
-    {
-        try
-        {
-            string interactions = GetCurrentCycleInteractions();
-            isListeningForControlsCycleKeyBind = false;
-            controlsCycleKeyBindStartedAt = 0f;
-
-            InputManager.RebindAction(CycleActionName, null, bindingPath);
-            InputManager.SetActionInteractions(CycleActionName, interactions);
-            StoreCycleKeyBind(null, bindingPath, interactions);
-            SettingsPresetStore.Save();
-            cycleAction?.Enable();
-            InputManager.SaveKeyBinds();
-
-            Plugin.Log($"Rebound {CycleActionName} to {bindingPath}.");
-            EventManager.TriggerEvent("Event_OnKeyBindRebindComplete", new Dictionary<string, object>
-            {
-                { "actionName", CycleActionName }
-            });
-            EnsureControlsRowInjected();
-        }
-        catch (Exception exception)
-        {
-            isListeningForControlsCycleKeyBind = false;
-            controlsCycleKeyBindStartedAt = 0f;
-            cycleAction?.Enable();
-            Plugin.LogError($"Failed to bind goalie cycle key: {exception}");
-            EventManager.TriggerEvent("Event_OnKeyBindRebindCancel", new Dictionary<string, object>
-            {
-                { "actionName", CycleActionName }
-            });
-        }
-    }
-
-    private static string GetCurrentCycleInteractions()
-    {
-        try
-        {
-            if (cycleAction != null && cycleAction.bindings.Count > 0)
-            {
-                return cycleAction.bindings[0].effectiveInteractions ?? string.Empty;
-            }
-        }
-        catch
-        {
-        }
-
-        SettingsPresetKeyBind? keyBind = SettingsPresetStore.Config.GoalieTrackCycleNativeKeyBind;
-        return keyBind?.Interactions ?? string.Empty;
     }
 
     private static void RecreateCycleAction()
@@ -810,8 +622,8 @@ internal static class GoalieWarmupPuckTracking
     private static void ApplyConfiguredCycleKeyBind()
     {
         SettingsPresetKeyBind keyBind = GetConfiguredCycleKeyBind();
-        InputManager.RebindAction(CycleActionName, EmptyToNull(keyBind.ModifierPath), keyBind.Path);
-        InputManager.SetActionInteractions(CycleActionName, keyBind.Interactions ?? string.Empty);
+        CompanionInput.RebindAction(CycleActionName, EmptyToNull(keyBind.ModifierPath), keyBind.Path);
+        CompanionInput.SetActionInteractions(CycleActionName, keyBind.Interactions ?? string.Empty);
     }
 
     private static void StoreCycleKeyBind(string? modifierPath, string? path, string? interactions)
@@ -838,11 +650,11 @@ internal static class GoalieWarmupPuckTracking
         }
 
         RemoveNativeCycleActionReferences();
-        InputManager.InputActions.Add(cycleAction);
-        InputManager.RebindableInputActions.Add(cycleAction);
-        InputManager.KeyBinds[CycleActionName] = new KeyBind(cycleAction);
+        CompanionInput.InputActions.Add(cycleAction);
+        CompanionInput.RebindableInputActions.Add(cycleAction);
+        CompanionInput.KeyBinds[CycleActionName] = new KeyBind(cycleAction);
         ApplyConfiguredCycleKeyBind();
-        InputManager.KeyBinds[CycleActionName] = new KeyBind(cycleAction);
+        CompanionInput.KeyBinds[CycleActionName] = new KeyBind(cycleAction);
     }
 
     private static void EnsureNativeCycleActionRegistered()
@@ -852,7 +664,7 @@ internal static class GoalieWarmupPuckTracking
             return;
         }
 
-        bool isRegistered = InputManager.RebindableInputActions.Exists(action =>
+        bool isRegistered = CompanionInput.RebindableInputActions.Exists(action =>
             ReferenceEquals(action, cycleAction)
             || string.Equals(action?.name, CycleActionName, StringComparison.Ordinal));
         if (!isRegistered)
@@ -864,15 +676,15 @@ internal static class GoalieWarmupPuckTracking
     private static void UnregisterNativeCycleAction()
     {
         RemoveNativeCycleActionReferences();
-        InputManager.KeyBinds.Remove(CycleActionName);
-        InputManager.KeyBinds.Remove(LegacyCycleActionName);
+        CompanionInput.KeyBinds.Remove(CycleActionName);
+        CompanionInput.KeyBinds.Remove(LegacyCycleActionName);
     }
 
     private static void RemoveNativeCycleActionReferences()
     {
-        InputManager.InputActions.RemoveAll(IsCycleActionReference);
-        InputManager.RebindableInputActions.RemoveAll(IsCycleActionReference);
-        InputManager.KeyBinds.Remove(LegacyCycleActionName);
+        CompanionInput.InputActions.RemoveAll(IsCycleActionReference);
+        CompanionInput.RebindableInputActions.RemoveAll(IsCycleActionReference);
+        CompanionInput.KeyBinds.Remove(LegacyCycleActionName);
     }
 
     private static bool IsCycleActionReference(InputAction? action)
@@ -886,7 +698,7 @@ internal static class GoalieWarmupPuckTracking
     {
         try
         {
-            if (!InputManager.KeyBinds.TryGetValue(CycleActionName, out KeyBind keyBind)
+            if (!CompanionInput.KeyBinds.TryGetValue(CycleActionName, out KeyBind keyBind)
                 || string.IsNullOrWhiteSpace(keyBind.Path))
             {
                 return;
@@ -905,7 +717,7 @@ internal static class GoalieWarmupPuckTracking
     {
         try
         {
-            UISettings? uiSettings = MonoBehaviourSingleton<UIManager>.Instance?.Settings;
+            UISettings? uiSettings = CompanionUI.View<UISettings>();
             if (uiSettings != null)
             {
                 InjectControlsRow(uiSettings);
@@ -918,7 +730,7 @@ internal static class GoalieWarmupPuckTracking
 
     private static void InjectControlsRow(UISettings uiSettings)
     {
-        VisualElement? settings = UiSettingsSettingsField?.GetValue(uiSettings) as VisualElement;
+        VisualElement? settings = uiSettings.View;
         if (settings == null)
         {
             return;
@@ -930,7 +742,7 @@ internal static class GoalieWarmupPuckTracking
         {
             RetargetCycleKeyBindField(existingField);
             RegisterCycleField(uiSettings, existingField);
-            uiSettings.UpdateKeyBindInputs(InputManager.KeyBinds);
+            CompanionInput.PaintKeyBinds(uiSettings, CompanionInput.KeyBinds);
             return;
         }
 
@@ -960,7 +772,7 @@ internal static class GoalieWarmupPuckTracking
         parent.Insert(insertIndex < 0 ? parent.childCount : insertIndex + 1, row);
 
         RegisterCycleField(uiSettings, field);
-        uiSettings.UpdateKeyBindInputs(InputManager.KeyBinds);
+        CompanionInput.PaintKeyBinds(uiSettings, CompanionInput.KeyBinds);
     }
 
     private static bool TryCloneNativeKeyBindRow(VisualElement sourceRow, out VisualElement? row, out KeyBindField? field)
@@ -1105,18 +917,11 @@ internal static class GoalieWarmupPuckTracking
 
         field.Click = () =>
         {
-            EventManager.TriggerEvent("Event_OnSettingsKeyBindInputClicked", new Dictionary<string, object>
-            {
-                { "actionName", CycleActionName }
-            });
+            EventManager.Trigger(new KeyBindRebindRequested(CycleActionName));
         };
         field.InteractionChange = interaction =>
         {
-            EventManager.TriggerEvent("Event_OnSettingsKeyBindInputInteractionChanged", new Dictionary<string, object>
-            {
-                { "actionName", CycleActionName },
-                { "interaction", interaction }
-            });
+            EventManager.Trigger(new KeyBindInteractionChangeRequested(CycleActionName, interaction));
             SyncConfigFromNativeKeyBind();
         };
     }
@@ -1128,7 +933,7 @@ internal static class GoalieWarmupPuckTracking
 
         try
         {
-            if (InputManager.KeyBinds.TryGetValue(CycleActionName, out KeyBind keyBind))
+            if (CompanionInput.KeyBinds.TryGetValue(CycleActionName, out KeyBind keyBind))
             {
                 modifierPath = keyBind.ModifierPath ?? string.Empty;
                 path = string.IsNullOrWhiteSpace(keyBind.Path) ? path : keyBind.Path;
@@ -1237,17 +1042,17 @@ internal static class GoalieWarmupPuckTracking
     {
         try
         {
-            UIManager? uiManager = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager? uiManager = CompanionUI.Manager;
             if (uiManager == null)
             {
                 return false;
             }
 
-            return uiManager.Chat?.IsFocused == true
-                   || uiManager.Settings?.IsVisible == true
-                   || uiManager.Appearance?.IsVisible == true
-                   || uiManager.MainMenu?.IsVisible == true
-                   || uiManager.PauseMenu?.IsVisible == true
+            return CompanionUI.View<UIChat>()?.IsFocused == true
+                   || CompanionUI.View<UISettings>()?.IsVisible == true
+                   || CompanionUI.View<UIAppearance>()?.IsVisible == true
+                   || CompanionUI.View<UIMainMenu>()?.IsVisible == true
+                   || CompanionUI.View<UIPauseMenu>()?.IsVisible == true
                    || MessageBoardUI.IsVisible
                    || GoaliePracticeMenuUI.IsVisible
                    || CompetitiveSkatingConfigUI.IsVisible
@@ -1293,22 +1098,6 @@ internal static class GoalieWarmupPuckTracking
             {
                 Plugin.LogError($"Failed to inject goalie cycle keybind row: {exception}");
             }
-        }
-    }
-
-    [HarmonyPatch(typeof(InputManager), nameof(InputManager.RebindButtonInteractively))]
-    private static class InputManagerRebindButtonInteractivelyPatch
-    {
-        [HarmonyPrefix]
-        private static bool Prefix(string actionName)
-        {
-            if (!string.Equals(actionName, CycleActionName, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            StartControlsCycleKeyBindListening();
-            return false;
         }
     }
 
