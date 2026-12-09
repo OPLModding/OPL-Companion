@@ -33,7 +33,7 @@ internal static class TrophyServer
 
     public static void ApplyPatches(Harmony harmony)
     {
-        harmony.CreateClassProcessor(typeof(EventManagerTriggerEventPatch)).Patch();
+        harmony.CreateClassProcessor(typeof(TrophyCommandPatch)).Patch();
     }
 
     public static void Tick()
@@ -48,7 +48,7 @@ internal static class TrophyServer
             return;
         }
 
-        if (!IsListedAdmin(player))
+        if (!CompanionAdmin.IsListed(player))
         {
             return;
         }
@@ -150,54 +150,16 @@ internal static class TrophyServer
         networkManager.CustomMessagingManager.SendNamedMessage(TrophyProtocol.ServerToClientListener, clientId, writer, NetworkDelivery.ReliableFragmentedSequenced);
     }
 
-    private static bool IsListedAdmin(Player player)
+    [HarmonyPatch(typeof(ChatCommandRouter), nameof(ChatCommandRouter.Route))]
+    private static class TrophyCommandPatch
     {
-        string steamId = player.SteamId.Value.ToString().Trim();
-        global::AdminManager? adminManager = MonoBehaviourSingleton<global::AdminManager>.Instance;
-        return !string.IsNullOrWhiteSpace(steamId) && adminManager != null && adminManager.IsSteamIdAdmin(steamId);
-    }
-
-    [HarmonyPatch(typeof(EventManager), nameof(EventManager.TriggerEvent))]
-    private static class EventManagerTriggerEventPatch
-    {
-        [HarmonyPrefix]
-        private static bool Prefix(string eventName, Dictionary<string, object>? message)
+        private static bool Prefix(Player player, string name, string[] args)
         {
-            if (!string.Equals(eventName, "Event_Server_OnChatCommand", StringComparison.Ordinal) || message == null ||
-                !message.TryGetValue("command", out object commandValue) || !message.TryGetValue("clientId", out object clientIdValue))
-            {
-                return true;
-            }
-
-            string command = commandValue?.ToString() ?? string.Empty;
-            string? trophyId = string.Equals(command, "/wbw", StringComparison.OrdinalIgnoreCase) ? TrophyAssets.WbwCupId
-                : string.Equals(command, "/bi", StringComparison.OrdinalIgnoreCase) ? TrophyAssets.BiCupId
-                : null;
-            if (trophyId == null)
-            {
-                return true;
-            }
-
-            string[] args = message.TryGetValue("args", out object argsValue)
-                ? argsValue switch
-                {
-                    string[] stringArgs => stringArgs,
-                    object[] objectArgs => objectArgs.Select(value => value?.ToString() ?? string.Empty).ToArray(),
-                    IEnumerable<string> values => values.ToArray(),
-                    _ => Array.Empty<string>()
-                }
-                : Array.Empty<string>();
-            if (args.Length != 1 || !string.Equals(args[0].Trim(), "cup", StringComparison.OrdinalIgnoreCase) || !ulong.TryParse(clientIdValue?.ToString(), out ulong clientId))
-            {
-                return false;
-            }
-
-            Player? player = MonoBehaviourSingleton<PlayerManager>.Instance?.GetPlayerByClientId(clientId);
-            if (player)
-            {
+            string? trophyId = name == "/wbw" ? TrophyAssets.WbwCupId
+                : name == "/bi" ? TrophyAssets.BiCupId : null;
+            if (trophyId == null) return true;
+            if (player && args.Length == 1 && string.Equals(args[0], "cup", StringComparison.OrdinalIgnoreCase))
                 Toggle(player, trophyId);
-            }
-
             return false;
         }
     }

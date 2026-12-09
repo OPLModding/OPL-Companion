@@ -7,6 +7,7 @@ internal static class GoaliePracticeMenuHotkeys
 {
     public static void ApplyClientPatches(Harmony harmony)
     {
+        harmony.CreateClassProcessor(typeof(CompanionUI)).Patch();
         harmony.CreateClassProcessor(typeof(BlockPauseWhileGoaliePracticeMenuOpen)).Patch();
         harmony.CreateClassProcessor(typeof(PlayerInputUpdatePatch)).Patch();
         harmony.CreateClassProcessor(typeof(UIManagerUpdatePatch)).Patch();
@@ -18,7 +19,7 @@ internal static class GoaliePracticeMenuHotkeys
         harmony.CreateClassProcessor(typeof(NetworkManagerUpdatePatch)).Patch();
     }
 
-    [HarmonyPatch(typeof(UIManager), "OnPauseActionPerformed")]
+    [HarmonyPatch(typeof(UINavigator), "OnPauseActionPerformed")]
     private static class BlockPauseWhileGoaliePracticeMenuOpen
     {
         [HarmonyPrefix]

@@ -352,7 +352,7 @@ internal static class GoaliePracticeMenuClient
 
     private static bool IsLocalGoalie()
     {
-        Player? localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+        Player? localPlayer = PlayerRegistry.LocalPlayer;
         return localPlayer != null
                && localPlayer.Role == PlayerRole.Goalie
                && localPlayer.PlayerPosition != null
@@ -361,13 +361,12 @@ internal static class GoaliePracticeMenuClient
 
     private static bool IsWarmup()
     {
-        GameManager? gameManager = NetworkBehaviourSingleton<GameManager>.Instance;
-        return gameManager != null && gameManager.Phase == GamePhase.Warmup;
+        return GlobalStateManager.GameState.Phase == GamePhase.Warmup;
     }
 
     private static bool IsChatFocused()
     {
-        UIChat? chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
+        UIChat? chat = CompanionUI.View<UIChat>();
         return chat != null && chat.IsFocused;
     }
 

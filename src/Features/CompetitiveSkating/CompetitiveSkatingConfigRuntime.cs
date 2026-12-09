@@ -1,8 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
-using HarmonyLib;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -23,6 +24,8 @@ internal static class CompetitiveSkatingConfigRuntime
     private static readonly Dictionary<string, FieldInfo> PlayerBodyTackleFields = new Dictionary<string, FieldInfo>(StringComparer.Ordinal);
 
     private static Type? skatingPluginType;
+    private static ConcurrentQueue<Assembly>? pendingAssemblies;
+    private static AssemblyLoadEventHandler? assemblyLoaded;
     private static Dictionary<string, FieldInfo>? boundRuntimeFields;
     private static IReadOnlyList<CompetitiveSkatingSettingDefinition>? activeSettingDefinitions;
     private static Dictionary<string, CompetitiveSkatingSettingDefinition>? activeDefinitionMap;
@@ -35,6 +38,7 @@ internal static class CompetitiveSkatingConfigRuntime
 
     public static void Reset()
     {
+        StopWatchingAssemblies();
         skatingPluginType = null;
         boundRuntimeFields = null;
         activeSettingDefinitions = null;
@@ -62,6 +66,52 @@ internal static class CompetitiveSkatingConfigRuntime
         return true;
     }
 
+    public static bool IsPluginLoaded()
+    {
+        if (skatingPluginType != null)
+            return true;
+
+        if (pendingAssemblies == null)
+        {
+            // Subscribe before taking the snapshot so a concurrent load cannot be missed.
+            var queue = new ConcurrentQueue<Assembly>();
+            assemblyLoaded = (_, args) => queue.Enqueue(args.LoadedAssembly);
+            AppDomain.CurrentDomain.AssemblyLoad += assemblyLoaded;
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+                queue.Enqueue(assembly);
+            pendingAssemblies = queue;
+        }
+
+        // The loader callback can run on another thread. Resolve types on the server thread.
+        while (pendingAssemblies.TryDequeue(out Assembly assembly))
+        {
+            try
+            {
+                skatingPluginType = assembly.GetType(CompetitiveSkatingTypeName, throwOnError: false);
+            }
+            catch (Exception error) when (error is TypeLoadException || error is FileLoadException ||
+                                          error is FileNotFoundException || error is BadImageFormatException)
+            {
+                Plugin.LogError($"Could not resolve the skating plugin type in {assembly.GetName().Name}: {error.Message}");
+                continue;
+            }
+            if (skatingPluginType != null)
+            {
+                StopWatchingAssemblies();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void StopWatchingAssemblies()
+    {
+        if (assemblyLoaded != null)
+            AppDomain.CurrentDomain.AssemblyLoad -= assemblyLoaded;
+        assemblyLoaded = null;
+        pendingAssemblies = null;
+    }
+
     public static bool TryEnsureBound(out string message)
     {
         return TryEnsureBound(out message, out _);
@@ -76,29 +126,23 @@ internal static class CompetitiveSkatingConfigRuntime
             return true;
         }
 
-        Type? pluginType = AccessTools.TypeByName(CompetitiveSkatingTypeName);
-        if (pluginType == null)
+        if (!IsPluginLoaded())
         {
-            boundRuntimeFields = null;
-            skatingPluginType = null;
-            message = lastBindMessage = "CompetitiveSkating.dll has not loaded yet; OPL will keep probing.";
-            // Workshop mods load asynchronously. A DLL that has not been loaded into the
-            // current AppDomain is a transient condition, not an incompatible API.
+            message = lastBindMessage = "Waiting for CompetitiveSkating.dll to load.";
             isTerminalFailure = false;
             return false;
         }
 
+        Type pluginType = skatingPluginType!;
         if (!TryBindProfile(pluginType, V1041SettingDefinitions, CompetitiveSkatingCompatibilityProfile.V1041, out Dictionary<string, FieldInfo>? runtimeFields)
             && !TryBindProfile(pluginType, LegacySettingDefinitions, CompetitiveSkatingCompatibilityProfile.Legacy, out runtimeFields))
         {
             boundRuntimeFields = null;
-            skatingPluginType = null;
             message = lastBindMessage = "CompetitiveSkating does not expose a supported settings field set.";
             isTerminalFailure = true;
             return false;
         }
 
-        skatingPluginType = pluginType;
         boundRuntimeFields = runtimeFields;
         message = string.Empty;
         lastBindMessage = string.Empty;
@@ -637,13 +681,7 @@ internal static class CompetitiveSkatingConfigRuntime
             return;
         }
 
-        PlayerManager? playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-        if (playerManager == null)
-        {
-            return;
-        }
-
-        foreach (Player player in playerManager.GetPlayers())
+        foreach (Player player in PlayerRegistry.GetPlayers())
         {
             PlayerBody? playerBody = player?.PlayerBody;
             if (playerBody == null)

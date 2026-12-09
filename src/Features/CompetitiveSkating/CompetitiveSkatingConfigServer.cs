@@ -23,7 +23,7 @@ internal static class CompetitiveSkatingConfigServer
     private const string ConfigFileName = "PakSkatingConfig.json";
     private const string LegacyConfigFileName = "skatingconfig.json";
     private const string MigrationBackupFileName = "PakSkatingConfig.pre-v1041.json";
-    private const float BindRetryIntervalSeconds = 5f;
+    private const float SettingsRetryIntervalSeconds = 5f;
 
     private static readonly JsonSerializerSettings FileJsonSettings = new JsonSerializerSettings
     {
@@ -41,7 +41,7 @@ internal static class CompetitiveSkatingConfigServer
     private static bool applySkatingConfigOnStartup = true;
     private static string statusKind = "info";
     private static string statusMessage = "Waiting for CompetitiveSkating.dll to become available.";
-    private static float nextBindAttemptAt;
+    private static float nextSettingsRetryAt;
     private static bool bindRetryDisabled;
 
     public static void Initialize()
@@ -57,7 +57,7 @@ internal static class CompetitiveSkatingConfigServer
         applySkatingConfigOnStartup = true;
         statusKind = "info";
         statusMessage = "Waiting for CompetitiveSkating.dll to become available.";
-        nextBindAttemptAt = 0f;
+        nextSettingsRetryAt = 0f;
         bindRetryDisabled = false;
     }
 
@@ -72,7 +72,7 @@ internal static class CompetitiveSkatingConfigServer
         applySkatingConfigOnStartup = true;
         statusKind = "info";
         statusMessage = string.Empty;
-        nextBindAttemptAt = 0f;
+        nextSettingsRetryAt = 0f;
         bindRetryDisabled = false;
         CompetitiveSkatingConfigRuntime.Reset();
     }
@@ -94,13 +94,13 @@ internal static class CompetitiveSkatingConfigServer
             return;
         }
 
-        if (Time.unscaledTime < nextBindAttemptAt)
+        if (Time.unscaledTime < nextSettingsRetryAt || !CompetitiveSkatingConfigRuntime.IsPluginLoaded())
         {
             return;
         }
 
-        bool ready = EnsureSettingsReady();
-        nextBindAttemptAt = ready || bindRetryDisabled ? 0f : Time.unscaledTime + BindRetryIntervalSeconds;
+        if (!EnsureSettingsReady() && !bindRetryDisabled)
+            nextSettingsRetryAt = Time.unscaledTime + SettingsRetryIntervalSeconds;
     }
 
     private static bool EnsureMessageHandlerRegistered()
@@ -167,6 +167,9 @@ internal static class CompetitiveSkatingConfigServer
 
     private static bool EnsureSettingsReady()
     {
+        if (bindRetryDisabled)
+            return false;
+
         if (!CompetitiveSkatingConfigRuntime.TryEnsureBound(out string bindMessage, out bool isTerminalFailure))
         {
             statusKind = "warning";
@@ -733,24 +736,7 @@ internal static class CompetitiveSkatingConfigServer
 
     private static bool IsClientAdmin(ulong clientId)
     {
-        PlayerManager? playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-        Player? player = playerManager?.GetPlayerByClientId(clientId);
-        if (player == null)
-        {
-            return false;
-        }
-
-        string steamId = player.SteamId.Value.ToString().Trim();
-        if (!string.IsNullOrWhiteSpace(steamId))
-        {
-            global::AdminManager? adminManager = MonoBehaviourSingleton<global::AdminManager>.Instance;
-            if (adminManager != null)
-            {
-                return adminManager.IsSteamIdAdmin(steamId);
-            }
-        }
-
-        return player.AdminLevel.Value > 0;
+        return CompanionAdmin.IsListed(PlayerRegistry.GetPlayerByClientId(clientId));
     }
 
     private static void BroadcastState(string? overrideKind = null, string? overrideMessage = null)
@@ -924,6 +910,6 @@ internal static class CompetitiveSkatingConfigServer
 
     private static string GetLegacyConfigPath()
     {
-        return Path.Combine(ServerFileSystemPaths.GetPluginDirectoryPath(), LegacyConfigFileName);
+        return ServerFileSystemPaths.GetLegacyContentPath(LegacyConfigFileName);
     }
 }

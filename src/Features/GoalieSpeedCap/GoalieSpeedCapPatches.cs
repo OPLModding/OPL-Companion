@@ -9,8 +9,7 @@ internal static class GoalieSpeedCapPatches
     {
         harmony.CreateClassProcessor(typeof(MovementFixedUpdatePatch)).Patch();
         harmony.CreateClassProcessor(typeof(PlayerBodyFixedUpdatePatch)).Patch();
-        harmony.CreateClassProcessor(typeof(GoalieDashLeftPatch)).Patch();
-        harmony.CreateClassProcessor(typeof(GoalieDashRightPatch)).Patch();
+        harmony.CreateClassProcessor(typeof(GoalieDashPatch)).Patch();
     }
 
     [HarmonyPatch(typeof(Movement), "FixedUpdate")]
@@ -19,7 +18,7 @@ internal static class GoalieSpeedCapPatches
         [HarmonyPostfix]
         private static void Postfix(Movement __instance)
         {
-            GoalieSpeedCapRuntime.ClampBody(__instance.PlayerBody);
+            GoalieSpeedCapRuntime.ClampBody(__instance.GetComponent<PlayerBody>());
         }
     }
 
@@ -33,41 +32,23 @@ internal static class GoalieSpeedCapPatches
         }
     }
 
-    [HarmonyPatch(typeof(PlayerBody), "DashLeft")]
-    private static class GoalieDashLeftPatch
+    [HarmonyPatch(typeof(PlayerBody), "Dash")]
+    private static class GoalieDashPatch
     {
         [HarmonyPrefix]
         private static void Prefix(PlayerBody __instance, out float __state)
         {
-            __state = __instance.Stamina.Value;
+            __state = __instance.Stamina;
         }
 
         [HarmonyPostfix]
-        private static void Postfix(PlayerBody __instance, float __state)
+        private static void Postfix(PlayerBody __instance, float direction, float __state)
         {
             GoalieSpeedCapRuntime.CompensateDash(
                 __instance,
                 __state,
-                -__instance.transform.right);
+                direction * __instance.transform.right);
         }
     }
 
-    [HarmonyPatch(typeof(PlayerBody), "DashRight")]
-    private static class GoalieDashRightPatch
-    {
-        [HarmonyPrefix]
-        private static void Prefix(PlayerBody __instance, out float __state)
-        {
-            __state = __instance.Stamina.Value;
-        }
-
-        [HarmonyPostfix]
-        private static void Postfix(PlayerBody __instance, float __state)
-        {
-            GoalieSpeedCapRuntime.CompensateDash(
-                __instance,
-                __state,
-                __instance.transform.right);
-        }
-    }
 }

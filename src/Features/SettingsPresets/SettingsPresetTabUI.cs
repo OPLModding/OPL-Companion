@@ -24,7 +24,6 @@ internal static class SettingsPresetTabUI
     private static readonly Color FieldShadowColor = new Color(45f / 255f, 45f / 255f, 45f / 255f, 1f);
     private static readonly Color TextPrimary = Color.white;
     private static readonly Color TextSecondary = new Color(0.82f, 0.82f, 0.82f, 1f);
-    private static readonly FieldInfo? SettingsField = typeof(UISettings).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? TabViewField = typeof(UISettings).GetField("tabView", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly ZoneColorOption[] ZoneColorOptions =
     {
@@ -72,11 +71,18 @@ internal static class SettingsPresetTabUI
 
     public static bool HasInjectedContent => contentRoot?.panel != null;
 
+    public static void Remove()
+    {
+        contentRoot?.GetFirstAncestorOfType<Tab>()?.RemoveFromHierarchy();
+        contentRoot = null;
+        nativeStyleProfileCaptured = false;
+    }
+
     public static void Inject(UISettings uiSettings)
     {
         try
         {
-            VisualElement? settings = SettingsField?.GetValue(uiSettings) as VisualElement;
+            VisualElement? settings = uiSettings.View;
             if (settings == null)
             {
                 return;

@@ -11,7 +11,7 @@ namespace OPLServerBanners;
 public sealed class Plugin : IPuckPlugin
 {
     public const string ModName = "OPLServerBanners";
-    public const string ModVersion = "1.2.0";
+    public const string ModVersion = "1.3.0";
     public const string ModGuid = "doma.oplserverbanners";
 
     private static readonly Harmony Harmony = new(ModGuid);
@@ -20,6 +20,25 @@ public sealed class Plugin : IPuckPlugin
     private static bool isActiveInstance;
     private static bool isDuplicateNoop;
     private static string currentAssemblyPath = string.Empty;
+
+    private static readonly System.Collections.Generic.Stack<Action> cleanup = new();
+
+    private static void StartService(Action start, Action stop)
+    {
+        cleanup.Push(stop);
+        start();
+    }
+
+    private static bool StopServices()
+    {
+        bool success = true;
+        while (cleanup.Count > 0)
+        {
+            try { cleanup.Pop()(); }
+            catch (Exception error) { success = false; LogError($"Cleanup failed: {error}"); }
+        }
+        return success;
+    }
 
     public bool OnEnable()
     {
@@ -35,6 +54,7 @@ public sealed class Plugin : IPuckPlugin
                 return true;
             }
 
+            cleanup.Push(Harmony.UnpatchSelf);
             ServerConfigManager.Load();
             if (IsDedicatedServer())
             {
@@ -48,10 +68,10 @@ public sealed class Plugin : IPuckPlugin
                     Log("Workshop required-mod advertisement is disabled by serverconfig.json.");
                 }
 
-                MessageBoardServer.Initialize();
-                CompetitiveSkatingConfigServer.Initialize();
+                StartService(MessageBoardServer.Initialize, MessageBoardServer.Shutdown);
+                StartService(CompetitiveSkatingConfigServer.Initialize, CompetitiveSkatingConfigServer.Shutdown);
 #if TROPHY_COMMANDS
-                TrophyServer.Initialize();
+                StartService(TrophyServer.Initialize, TrophyServer.Shutdown);
 #endif
                 ApplyServerPatches();
                 LogPatchedMethods();
@@ -64,29 +84,31 @@ public sealed class Plugin : IPuckPlugin
                 Log("Detected ToasterReskinLoader; deferring server browser refresh behavior to it while keeping OPL banner styling enabled.");
             }
 
-            PersistClientAutoEnableIfNeeded();
-            CompetitiveSkatingConfigServer.Initialize();
+            StartService(CompetitiveSkatingConfigServer.Initialize, CompetitiveSkatingConfigServer.Shutdown);
 #if TROPHY_COMMANDS
-            TrophyServer.Initialize();
+            StartService(TrophyServer.Initialize, TrophyServer.Shutdown);
 #endif
-            CompetitiveSkatingConfigClient.Initialize();
-            SettingsPresetClient.Initialize();
-            ZoneOverlayClient.Initialize();
-            GoalieWarmupPuckTracking.Initialize();
-            GoaliePracticeMenuClient.Initialize();
-            MessageBoardClient.Initialize();
-            OPLArenaIntegration.Initialize();
+            StartService(CompetitiveSkatingConfigClient.Initialize, CompetitiveSkatingConfigClient.Shutdown);
+            StartService(SettingsPresetClient.Initialize, SettingsPresetClient.Shutdown);
+            StartService(ZoneOverlayClient.Initialize, ZoneOverlayClient.Shutdown);
+            StartService(GoalieWarmupPuckTracking.Initialize, GoalieWarmupPuckTracking.Shutdown);
+            StartService(GoaliePracticeMenuClient.Initialize, GoaliePracticeMenuClient.Shutdown);
+            StartService(MessageBoardClient.Initialize, MessageBoardClient.Shutdown);
+            StartService(OPLArenaIntegration.Initialize, OPLArenaIntegration.Shutdown);
 #if TROPHY_COMMANDS
-            TrophyClient.Initialize();
+            StartService(TrophyClient.Initialize, TrophyClient.Shutdown);
 #endif
+            cleanup.Push(ServerBrowserBannerStyling.Clear);
             ApplyClientPatches();
             LogPatchedMethods();
             MarkThisCopyActive();
+            WatchRequiredWorkshopJoin();
             Log("Enabled.");
             return true;
         }
         catch (Exception exception)
         {
+            StopServices();
             ClearActiveCopyIfOwned();
             LogError($"Failed to enable: {exception}");
             return false;
@@ -105,26 +127,11 @@ public sealed class Plugin : IPuckPlugin
             }
 
             Log("Disabling...");
-            GoalieWarmupPuckTracking.Shutdown();
-#if TROPHY_COMMANDS
-            TrophyClient.Shutdown();
-#endif
-            ZoneOverlayClient.Shutdown();
-            SettingsPresetClient.Shutdown();
-            CompetitiveSkatingConfigClient.Shutdown();
-#if TROPHY_COMMANDS
-            TrophyServer.Shutdown();
-#endif
-            CompetitiveSkatingConfigServer.Shutdown();
-            GoaliePracticeMenuClient.Shutdown();
-            MessageBoardClient.Shutdown();
-            OPLArenaIntegration.Shutdown();
-            MessageBoardServer.Shutdown();
-            Harmony.UnpatchSelf();
+            bool success = StopServices();
             ClearActiveCopyIfOwned();
 
             Log("Disabled.");
-            return true;
+            return success;
         }
         catch (Exception exception)
         {
@@ -135,7 +142,7 @@ public sealed class Plugin : IPuckPlugin
 
     public static bool IsDedicatedServer()
     {
-        return SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null;
+        return ApplicationManager.IsDedicatedGameServer;
     }
 
     public static void Log(string message)
@@ -148,30 +155,41 @@ public sealed class Plugin : IPuckPlugin
         Debug.LogError($"[{ModName}] {message}");
     }
 
-    private static void PersistClientAutoEnableIfNeeded()
+    private static void WatchRequiredWorkshopJoin()
     {
-        try
-        {
-            global::ReconnectionState state = global::GlobalStateManager.ReconnectionState;
-            string[]? requiredModIds = state.ClientRequiredModIds;
-            string[]? pendingEnablingModIds = state.PendingEnablingModIds;
+        var state = GlobalStateManager.ReconnectionState;
+        if (state.Phase != ReconnectionPhase.AwaitingMods ||
+            state.ClientRequiredModIds?.Contains(ClientRequirement.WorkshopId) != true ||
+            state.PendingEnablingModIds?.Contains(ClientRequirement.WorkshopId) != true)
+            return;
 
-            if (state.Phase != global::ReconnectionPhase.AwaitingMods
-                || requiredModIds == null
-                || pendingEnablingModIds == null
-                || !requiredModIds.Contains(ClientRequirement.WorkshopId)
-                || !pendingEnablingModIds.Contains(ClientRequirement.WorkshopId))
+        var mod = ModManager.GetModById(ClientRequirement.WorkshopId);
+        if (mod == null || !mod.IsCompatible || !string.Equals(
+                System.IO.Path.GetFullPath(mod.ContentPath), System.IO.Path.GetDirectoryName(currentAssemblyPath),
+                StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var listener = new EventListener();
+        cleanup.Push(listener.Dispose);
+        listener.Subscribe<ReconnectionCancelRequested>(_ => listener.Dispose());
+        listener.Subscribe<ModEnableFailed>(_ => listener.Dispose());
+        listener.Subscribe<ServerJoinRequested>(_ => listener.Dispose());
+        listener.Subscribe<ConnectionRejected>(_ => listener.Dispose());
+        listener.Subscribe<ClientConnected>(_ =>
+        {
+            listener.Dispose();
+            try
             {
-                return;
+                var get = AccessTools.Method(typeof(ModManager), "GetModSettings");
+                var set = AccessTools.Method(typeof(ModManager), "SetModSettings");
+                var original = (ModSettings)get.Invoke(null, new object[] { mod.Id });
+                set.Invoke(null, new object[] { mod.Id, new ModSettings(true, original.ForceEnabledVersion) });
             }
-
-            global::ModManager.SetModStatus(ClientRequirement.WorkshopId, true);
-            Log($"Persisted auto-enabled required mod {ClientRequirement.WorkshopId} so it stays enabled after leaving the server.");
-        }
-        catch (Exception exception)
-        {
-            LogError($"Failed to persist auto-enabled required mod state: {exception}");
-        }
+            catch (Exception exception)
+            {
+                LogError($"Failed to save the required mod preference: {exception}");
+            }
+        });
     }
 
     private static void ApplyServerPatches()

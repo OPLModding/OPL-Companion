@@ -23,7 +23,6 @@ internal static class CompetitiveSkatingConfigUI
     private static readonly Color TextSecondary = new Color(0.67f, 0.67f, 0.67f, 1f);
     private static readonly Color ToastHintGrey = new Color(0.45f, 0.45f, 0.45f, 1f);
 
-    private static readonly FieldInfo? ViewsField = typeof(UIManager).GetField("views", BindingFlags.Instance | BindingFlags.NonPublic);
 
     private static bool isSetup;
     private static bool isVisible;
@@ -179,9 +178,7 @@ internal static class CompetitiveSkatingConfigUI
         overlay.BringToFront();
         isVisible = true;
         UpdateOpenHint(false);
-        SetGameInputSuppressed(true);
-        GlobalStateManager.SetUIState(new Dictionary<string, object> { { "isMouseRequired", true } });
-        ResetLocalPlayerInputs();
+        CompanionUI.RefreshInput();
         if (currentState != null)
         {
             ApplyServerState(currentState, currentState.Settings, false, false, false);
@@ -203,7 +200,7 @@ internal static class CompetitiveSkatingConfigUI
         isVisible = false;
         try
         {
-            UIPauseMenu? pauseMenu = MonoBehaviourSingleton<UIManager>.Instance?.PauseMenu;
+            UIPauseMenu? pauseMenu = CompanionUI.View<UIPauseMenu>();
             if (pauseMenu == null || !pauseMenu.IsVisible)
             {
                 hideFrame = Time.frameCount;
@@ -214,11 +211,7 @@ internal static class CompetitiveSkatingConfigUI
             hideFrame = Time.frameCount;
         }
 
-        SetGameInputSuppressed(false);
-        if (!AnyGameViewRequiresMouse())
-        {
-            GlobalStateManager.SetUIState(new Dictionary<string, object> { { "isMouseRequired", false } });
-        }
+        CompanionUI.RefreshInput();
     }
 
     public static bool ShouldBlockPauseAction()
@@ -846,96 +839,8 @@ internal static class CompetitiveSkatingConfigUI
         tooltip.style.top = Mathf.Clamp(top, 10f, maxTop);
     }
 
-    private static bool AnyGameViewRequiresMouse()
-    {
-        try
-        {
-            UIManager? uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            if (uiManager == null || ViewsField == null)
-            {
-                return false;
-            }
-
-            if (!(ViewsField.GetValue(uiManager) is List<UIView> views))
-            {
-                return false;
-            }
-
-            foreach (UIView view in views)
-            {
-                if ((view.VisibilityRequiresMouse && view.IsVisible) || (view.FocusRequiresMouse && view.IsFocused))
-                {
-                    return true;
-                }
-            }
-        }
-        catch
-        {
-        }
-
-        return false;
-    }
-
-    private static void SetGameInputSuppressed(bool suppressed)
-    {
-        try
-        {
-            if (suppressed)
-            {
-                UIChat? chat = MonoBehaviourSingleton<UIManager>.Instance?.Chat;
-                if (chat != null)
-                {
-                    GlobalStateManager.SetUIState(new Dictionary<string, object>
-                    {
-                        { "interactingViews", new List<UIView> { chat } }
-                    });
-                }
-
-                return;
-            }
-
-            UIManager? uiManager = MonoBehaviourSingleton<UIManager>.Instance;
-            if (uiManager == null || ViewsField == null)
-            {
-                return;
-            }
-
-            List<UIView> interactingViews = new List<UIView>();
-            if (ViewsField.GetValue(uiManager) is List<UIView> views)
-            {
-                foreach (UIView view in views)
-                {
-                    if ((view.VisibilityIsInteractive && view.IsVisible) || (view.FocusIsInteractive && view.IsFocused))
-                    {
-                        interactingViews.Add(view);
-                    }
-                }
-            }
-
-            GlobalStateManager.SetUIState(new Dictionary<string, object> { { "interactingViews", interactingViews } });
-        }
-        catch
-        {
-        }
-    }
-
-    private static void ResetLocalPlayerInputs()
-    {
-        try
-        {
-            Player? localPlayer = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
-            if (localPlayer?.PlayerInput != null)
-            {
-                localPlayer.PlayerInput.ResetInputs(localPlayer.Handedness.Value);
-            }
-        }
-        catch
-        {
-        }
-    }
-
     private static VisualElement? GetRoot()
     {
-        return MonoBehaviourSingleton<UIManager>.Instance?.RootVisualElement;
+        return CompanionUI.Manager?.RootVisualElement;
     }
 }

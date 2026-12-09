@@ -25,14 +25,12 @@ public static class ServerBrowserBannerStyling
 
     private static readonly Dictionary<VisualElement, BannerState> StyledRows = new();
     private static readonly List<VisualElement> AnimationRowBuffer = new();
-    private static readonly FieldInfo? EndPointVisualElementMapField = AccessTools.Field(typeof(UIServerBrowser), "endPointVisualElementMap");
     private static float nextAnimationTickAt;
 
     public static void ApplyPatches(Harmony harmony)
     {
         harmony.CreateClassProcessor(typeof(StyleServerPatch)).Patch();
         harmony.CreateClassProcessor(typeof(UIManagerUpdatePatch)).Patch();
-        harmony.CreateClassProcessor(typeof(RemoveAllServersPatch)).Patch();
     }
 
     private sealed class BannerState
@@ -56,36 +54,18 @@ public static class ServerBrowserBannerStyling
         public bool HasSavedPassword;
     }
 
-    [HarmonyPatch(typeof(UIServerBrowser), "StyleServer")]
+    [HarmonyPatch(typeof(UIServerBrowser), "UpdateServerRow")]
     private static class StyleServerPatch
     {
-        [HarmonyPostfix]
-        private static void Postfix(UIServerBrowser __instance, EndPoint endPoint)
+        private static void Postfix(EndPoint endPoint, VisualElement row)
         {
-            if (EndPointVisualElementMapField?.GetValue(__instance) is not Dictionary<EndPoint, VisualElement> rowMap ||
-                !rowMap.TryGetValue(endPoint, out var rowContainer))
+            Label? name = row.Q<Label>("NameLabel");
+            if (SettingsManager.HideServerIdentity || !ServerConfigManager.ShouldApplyBanner(endPoint, name?.text))
             {
+                RemoveBanner(row);
                 return;
             }
-
-            var serverRow = UQueryExtensions.Q(rowContainer, "Server", (string)null!);
-            if (serverRow == null)
-            {
-                return;
-            }
-
-            var currentServerName = UQueryExtensions.Q<Label>(serverRow, "NameLabel", (string)null!)?.text;
-            if (!ServerConfigManager.ShouldApplyBanner(endPoint, currentServerName))
-            {
-                RemoveBanner(serverRow);
-                return;
-            }
-
-            var nameLabel = UQueryExtensions.Q<Label>(serverRow, "NameLabel", (string)null!);
-            var playersLabel = UQueryExtensions.Q<Label>(serverRow, "PlayersLabel", (string)null!);
-            var pingLabel = UQueryExtensions.Q<Label>(serverRow, "PingLabel", (string)null!);
-
-            ApplyBanner(serverRow, nameLabel, playersLabel, pingLabel, endPoint);
+            ApplyBanner(row, name, row.Q("Players")?.Q<Label>(), row.Q("Ping")?.Q<Label>(), endPoint);
         }
     }
 
@@ -99,26 +79,10 @@ public static class ServerBrowserBannerStyling
         }
     }
 
-    [HarmonyPatch(typeof(UIServerBrowser), "RemoveAllServers")]
-    private static class RemoveAllServersPatch
+    internal static void Clear()
     {
-        [HarmonyPostfix]
-        private static void Postfix()
-        {
-            AnimationRowBuffer.Clear();
-            foreach (var serverRow in StyledRows.Keys)
-            {
-                AnimationRowBuffer.Add(serverRow);
-            }
-
-            foreach (var serverRow in AnimationRowBuffer)
-            {
-                RemoveBanner(serverRow);
-            }
-
-            AnimationRowBuffer.Clear();
-            StyledRows.Clear();
-        }
+        foreach (var row in StyledRows.Keys.ToArray())
+            RemoveBanner(row);
     }
 
     private static void ApplyBanner(
@@ -223,7 +187,7 @@ public static class ServerBrowserBannerStyling
             return;
         }
 
-        if (state.NameLabel != null)
+        if (state.NameLabel != null && state.NameLabel.text == state.LastRenderedText)
         {
             state.NameLabel.text = state.OriginalNameText;
         }

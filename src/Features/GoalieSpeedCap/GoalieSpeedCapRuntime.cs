@@ -18,6 +18,9 @@ internal static class GoalieSpeedCapRuntime
     private static readonly HarmonyLib.AccessTools.FieldRef<PlayerBody, float> DashVelocity =
         HarmonyLib.AccessTools.FieldRefAccess<PlayerBody, float>("dashVelocity");
 
+    private static readonly HarmonyLib.AccessTools.FieldRef<PlayerBody, CompressedNetworkVariable<float, byte>> NetworkSpeed =
+        HarmonyLib.AccessTools.FieldRefAccess<PlayerBody, CompressedNetworkVariable<float, byte>>("speed");
+
     public static bool Applies(PlayerBody? body)
     {
         if (!ServerConfigManager.GoalieSpeedCap.Enabled || body == null)
@@ -59,13 +62,13 @@ internal static class GoalieSpeedCapRuntime
 
         if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer && body.Movement != null)
         {
-            body.Speed.Value = body.Movement.Speed;
+            NetworkSpeed(body).Value = body.Movement.Speed;
         }
     }
 
     public static void CompensateDash(PlayerBody body, float staminaBefore, Vector3 direction)
     {
-        if (body.Stamina.Value >= staminaBefore || !Applies(body))
+        if (body.Stamina >= staminaBefore || !Applies(body))
         {
             return;
         }

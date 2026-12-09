@@ -9,44 +9,8 @@ public static class ClientRequirement
 
     public static void Apply(Harmony harmony)
     {
-        int patchedTargets = 0;
-
-        if (TryPatchPropertyGetter(harmony, "ModManager", "ClientRequiredModIds"))
-        {
-            patchedTargets++;
-        }
-
-        if (TryPatchPropertyGetter(harmony, "ServerConfig", "ClientRequiredModIds"))
-        {
-            patchedTargets++;
-        }
-
-        if (patchedTargets == 0)
-        {
-            Plugin.LogError("ClientRequirement: no compatible required-mod hook was found; clients will not be auto-enabled.");
-            return;
-        }
-
-        Plugin.Log($"ClientRequirement: broadcasting Workshop ID {WorkshopId} through {patchedTargets} compatible hook(s).");
-    }
-
-    private static bool TryPatchPropertyGetter(Harmony harmony, string typeName, string propertyName)
-    {
-        Type? type = AccessTools.TypeByName(typeName);
-        if (type == null)
-        {
-            return false;
-        }
-
-        var getter = AccessTools.PropertyGetter(type, propertyName);
-        if (getter == null)
-        {
-            return false;
-        }
-
-        harmony.Patch(getter, postfix: new HarmonyMethod(typeof(ClientRequirement), nameof(Postfix)));
-        Plugin.Log($"ClientRequirement: patched {typeName}.{propertyName}.");
-        return true;
+        harmony.Patch(AccessTools.PropertyGetter(typeof(ServerConfig), nameof(ServerConfig.ClientRequiredModIds)),
+            postfix: new HarmonyMethod(typeof(ClientRequirement), nameof(Postfix)));
     }
 
     private static void Postfix(ref string[] __result)

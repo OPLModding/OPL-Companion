@@ -30,7 +30,7 @@ internal static class TrophyAssets
 
     private static readonly List<Renderer> BoundsRenderers = new();
     private static readonly List<Collider> PuckColliderBuffer = new();
-    private static readonly Dictionary<int, Material> CompatibleMaterials = new();
+    private static readonly Dictionary<EntityId, Material> CompatibleMaterials = new();
     private static AssetBundle? bundle;
     private static bool hasCachedPuckColliderTemplate;
     private static int cachedPuckColliderLayer;
@@ -192,7 +192,7 @@ internal static class TrophyAssets
                     continue;
                 }
 
-                int sourceId = source.GetInstanceID();
+                EntityId sourceId = source.GetEntityId();
                 if (!CompatibleMaterials.TryGetValue(sourceId, out Material compatible) || !compatible)
                 {
                     compatible = new Material(shader)

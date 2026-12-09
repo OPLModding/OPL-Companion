@@ -31,8 +31,7 @@ internal static class SettingsPresetRuntime
         new("ShowPuckElevation", "Game", true),
         new("ShowPlayerUsernames", "Game", true),
         new("PlayerUsernamesFadeThreshold", "Game", true),
-        new("UseNetworkSmoothing", "Game", true),
-        new("NetworkSmoothingStrength", "Game", true),
+        new("NetworkBuffering", "Game", true),
         new("MaxMatchmakingPing", "Game", true),
         new("FilterChatProfanity", "Game", true),
         new("Units", "Game", true),
@@ -138,10 +137,7 @@ internal static class SettingsPresetRuntime
     {
         preset.Name = SanitizePresetName(name);
         preset.UpdatedAtUtc = DateTime.UtcNow.ToString("O");
-        preset.NativeSettings.Clear();
         preset.KeyBinds.Clear();
-        preset.CompetitiveSkatingKeyBinds.Clear();
-        preset.ExtraUiOptions.Clear();
 
         CaptureNativeSettings(preset);
         CaptureKeyBinds(preset);
@@ -273,7 +269,7 @@ internal static class SettingsPresetRuntime
         Type settingsManagerType = typeof(SettingsManager);
         foreach (NativeSettingDefinition definition in NativeSettings)
         {
-            FieldInfo? field = settingsManagerType.GetField(definition.Id, PublicStaticFlags);
+            PropertyInfo? field = settingsManagerType.GetProperty(definition.Id, PublicStaticFlags);
             if (field == null)
             {
                 continue;
@@ -285,7 +281,7 @@ internal static class SettingsPresetRuntime
                 continue;
             }
 
-            preset.NativeSettings[definition.Id] = CreateStoredValue(rawValue, field.FieldType);
+            preset.NativeSettings[definition.Id] = CreateStoredValue(rawValue, field.PropertyType);
         }
     }
 
@@ -293,9 +289,9 @@ internal static class SettingsPresetRuntime
     {
         try
         {
-            if (InputManager.RebindableInputActions.Count > 0)
+            if (CompanionInput.RebindableInputActions.Count > 0)
             {
-                InputManager.SaveKeyBinds();
+                CompanionInput.SaveKeyBinds();
             }
 
             foreach (KeyValuePair<string, KeyBind> entry in InputManager.KeyBinds)
@@ -320,6 +316,7 @@ internal static class SettingsPresetRuntime
         Type? pluginType = FindType(CompetitiveSkatingPluginTypeName);
         foreach (CompetitiveSkatingKeyBindDefinition binding in CompetitiveSkatingKeyBinds)
         {
+            if (pluginType == null && !PlayerPrefs.HasKey(binding.Key)) continue;
             preset.CompetitiveSkatingKeyBinds[binding.Key] = new SettingsPresetPlayerPref
             {
                 Kind = KindString,
@@ -330,8 +327,10 @@ internal static class SettingsPresetRuntime
 
     private static void CaptureExtraUiOptions(SettingsPreset preset)
     {
+        bool loaded = IsExtraUiOptionsLoaded();
         foreach (ExtraUiOptionDefinition option in ExtraUiOptions)
         {
+            if (!loaded && !PlayerPrefs.HasKey(option.Key)) continue;
             preset.ExtraUiOptions[option.Key] = option.Kind == KindFloat
                 ? new SettingsPresetPlayerPref
                 {
@@ -396,7 +395,7 @@ internal static class SettingsPresetRuntime
             return cachedMethod;
         }
 
-        MethodInfo? method = typeof(SettingsManager).GetMethod(definition.UpdateMethodName, PublicStaticFlags);
+        MethodInfo? method = typeof(SettingsManager).GetMethod(definition.UpdateMethodName, BindingFlags.Static | BindingFlags.NonPublic);
         NativeUpdateMethodCache[definition.Id] = method;
         return method;
     }
@@ -410,7 +409,7 @@ internal static class SettingsPresetRuntime
 
         try
         {
-            if (InputManager.RebindableInputActions.Count == 0)
+            if (CompanionInput.RebindableInputActions.Count == 0)
             {
                 result.Warnings.Add("Puck input actions are not ready yet, so keybinds were skipped.");
                 return;
@@ -419,12 +418,13 @@ internal static class SettingsPresetRuntime
             foreach (KeyValuePair<string, SettingsPresetKeyBind> entry in preset.KeyBinds)
             {
                 SettingsPresetKeyBind keyBind = entry.Value;
-                InputManager.RebindAction(entry.Key, EmptyToNull(keyBind.ModifierPath), EmptyToNull(keyBind.Path));
-                InputManager.SetActionInteractions(entry.Key, keyBind.Interactions ?? string.Empty);
+                if (!InputManager.KeyBinds.ContainsKey(entry.Key)) continue;
+                CompanionInput.RebindAction(entry.Key, EmptyToNull(keyBind.ModifierPath), EmptyToNull(keyBind.Path));
+                CompanionInput.SetActionInteractions(entry.Key, keyBind.Interactions ?? string.Empty);
                 result.KeyBindsApplied++;
             }
 
-            InputManager.SaveKeyBinds();
+            CompanionInput.SaveKeyBinds();
         }
         catch (Exception exception)
         {
@@ -439,6 +439,7 @@ internal static class SettingsPresetRuntime
 
         foreach (CompetitiveSkatingKeyBindDefinition binding in CompetitiveSkatingKeyBinds)
         {
+            if (pluginType == null && !PlayerPrefs.HasKey(binding.Key)) continue;
             if (!preset.CompetitiveSkatingKeyBinds.TryGetValue(binding.Key, out SettingsPresetPlayerPref? storedValue))
             {
                 continue;
@@ -470,26 +471,29 @@ internal static class SettingsPresetRuntime
 
     private static void ApplyExtraUiOptions(SettingsPreset preset, SettingsPresetApplyResult result)
     {
-        foreach (KeyValuePair<string, SettingsPresetPlayerPref> entry in preset.ExtraUiOptions)
+        bool loaded = IsExtraUiOptionsLoaded();
+        foreach (var option in ExtraUiOptions)
         {
+            if (!loaded && !PlayerPrefs.HasKey(option.Key)) continue;
+            if (!preset.ExtraUiOptions.TryGetValue(option.Key, out var stored)) continue;
             try
             {
-                if (entry.Value.Kind == KindFloat)
+                if (option.Kind == KindFloat)
                 {
-                    float value = float.Parse(entry.Value.Value, CultureInfo.InvariantCulture);
-                    PlayerPrefs.SetFloat(entry.Key, value);
+                    float value = float.Parse(stored.Value, CultureInfo.InvariantCulture);
+                    PlayerPrefs.SetFloat(option.Key, value);
                 }
                 else
                 {
-                    int value = int.Parse(entry.Value.Value, CultureInfo.InvariantCulture);
-                    PlayerPrefs.SetInt(entry.Key, value);
+                    int value = int.Parse(stored.Value, CultureInfo.InvariantCulture);
+                    PlayerPrefs.SetInt(option.Key, value);
                 }
 
                 result.ExtraUiOptionsApplied++;
             }
             catch (Exception exception)
             {
-                result.Warnings.Add($"Extra UI option '{entry.Key}' failed to apply: {exception.GetBaseException().Message}");
+                result.Warnings.Add($"Extra UI option '{option.Key}' failed to apply: {exception.GetBaseException().Message}");
             }
         }
 
@@ -770,9 +774,8 @@ internal static class SettingsPresetRuntime
     {
         try
         {
-            UISettings? uiSettings = MonoBehaviourSingleton<UIManager>.Instance?.Settings;
-            FieldInfo? settingsField = typeof(UISettings).GetField("settings", BindingFlags.Instance | BindingFlags.NonPublic);
-            VisualElement? settingsRoot = settingsField?.GetValue(uiSettings) as VisualElement;
+            UISettings? uiSettings = CompanionUI.View<UISettings>();
+            VisualElement? settingsRoot = uiSettings?.View;
             if (settingsRoot == null)
             {
                 return;
