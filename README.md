@@ -28,7 +28,7 @@ Changing the toggle displays `Changes will be reflected next time you enter a
 server`. The arena selection is refreshed for the next arena load.
 
 `FLOODLIGHT FIELD ILLUMINATION` in `Settings > Game` adjusts the ice and board
-lighting live from 0x to 20x. Field beams aim downward with overlapping corner
+lighting live from 0x to 20x (default 10x). Field beams aim downward with overlapping corner
 coverage. TLAN's live floodlight state controls activation, including dawn/dusk
 hysteresis; its natural sun lights the field during the day and its directional
 night key casts scenery shadows at night. With `stickShadows: true`, sticks use
@@ -37,6 +37,13 @@ light. Their native shadow casting is suppressed while this projection is active
 and restored when OPL Arena is disabled or unloaded. Sun direction and floodlight
 intensity do not alter these stick silhouettes. Companion's spotlights provide
 illumination without additional scenery shadows or extra shadow maps.
+
+The TLAN floodlight intensity slider maps linearly from 0 to 500, including the
+visible lamp glow. Older multiplier settings are migrated and saved in
+`SydneyTLANArena.json`. Crowd meshes receive a steady textured fill while the
+floodlights are on. With `iceReflectionFilter` enabled, the live game ice has
+direct specular hotspots suppressed and its nighttime reflection smoothness
+softened; the selected reskin smoothness is preserved for daylight.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps

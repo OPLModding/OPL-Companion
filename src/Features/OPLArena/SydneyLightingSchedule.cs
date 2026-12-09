@@ -4,6 +4,17 @@ namespace OPLServerBanners.OPLArena;
 
 internal static class SydneyLightingSchedule
 {
+    internal static float IntensityFraction(float intensity)
+    {
+        return Math.Max(0f, Math.Min(500f, intensity)) / 500f;
+    }
+
+    internal static float ReflectionSmoothness(float selected, float intensity)
+    {
+        float amount = IntensityFraction(intensity);
+        return selected + (Math.Min(selected, 0.65f) - selected) * amount;
+    }
+
     internal static float NormalizeThreshold(float threshold)
     {
         // The old 90-degree test setting also activates TLAN's night shadow

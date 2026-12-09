@@ -1632,7 +1632,7 @@ internal static class TlanSydneyAdapter
                 light.shadowBias = floodlightShadows ? 0.03f : 0f;
                 light.shadowNormalBias = floodlightShadows ? 0.4f : 0f;
                 light.shadowNearPlane = floodlightShadows ? 0.5f : 0.1f;
-                light.renderMode = LightRenderMode.Auto;
+                light.renderMode = LightRenderMode.ForcePixel;
                 light.cullingMask = ~0;
                 light.enabled = false;
             }
@@ -1688,6 +1688,8 @@ internal static class TlanSydneyAdapter
                 {
                     runtimeLights.AddComponent<SydneyStickShadows>();
                 }
+                SydneyArenaSurfaceLighting surfaceLighting = runtimeLights.AddComponent<SydneyArenaSurfaceLighting>();
+                surfaceLighting.Initialize(arenaRoot, runtimeLightComponents, _adapterConfig.iceReflectionFilter);
             }
 
             Debug.Log("[SydneyTLANArena] Created " + (menuPreview ? "lightweight menu floodlight panels" : "4 runtime floodlights at the Sydney lamp-array positions") +
@@ -2126,6 +2128,7 @@ internal static class TlanSydneyAdapter
     private static SydneyAdapterConfig LoadAdapterConfig()
     {
         SydneyAdapterConfig config = new SydneyAdapterConfig();
+        bool migratedIntensity = false;
         try
         {
             string configPath = ServerFileSystemPaths.GetWritableConfigPath("SydneyTLANArena.json");
@@ -2145,16 +2148,19 @@ internal static class TlanSydneyAdapter
                     }
                     if (json.IndexOf("\"floodlightFieldIlluminationMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        loaded.floodlightFieldIlluminationMultiplier = 1.5f;
+                        loaded.floodlightFieldIlluminationMultiplier = 10f;
                     }
-                    if (json.IndexOf("\"floodlightIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    if (json.IndexOf("\"floodlightIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0 || loaded.floodlightIntensityScaleVersion < 3)
                     {
-                        // Versions before the 500-equivalent mapping used a
-                        // 5x multiplier and a 350 cap, which caused the TLAN
-                        // intensity control to hit the cap prematurely.
+                        // v2 could save its migration marker while leaving the
+                        // old 5x multiplier on disk. Repair that combination,
+                        // including the old field default, without discarding
+                        // a field multiplier the player already tuned.
                         loaded.floodlightIntensityMultiplier = 1f;
                         loaded.floodlightIntensityMax = 500f;
-                        loaded.floodlightIntensityScaleVersion = 2;
+                        if (Mathf.Approximately(loaded.floodlightFieldIlluminationMultiplier, 1.5f)) loaded.floodlightFieldIlluminationMultiplier = 10f;
+                        loaded.floodlightIntensityScaleVersion = 3;
+                        migratedIntensity = true;
                     }
                     config = loaded;
                 }
@@ -2165,11 +2171,11 @@ internal static class TlanSydneyAdapter
             Debug.LogWarning("[SydneyTLANArena] Could not read SydneyTLANArena.json; using default floodlight intensity settings: " + ex.Message);
         }
 
-        config.floodlightIntensityMultiplier = Mathf.Clamp(config.floodlightIntensityMultiplier, 1f, 5f);
-        config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 500f);
+        config.floodlightIntensityMultiplier = 1f;
+        config.floodlightIntensityMax = 500f;
         config.floodlightEmissionMultiplier = Mathf.Clamp(config.floodlightEmissionMultiplier, 0.1f, 10f);
         config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 20f);
-        config.floodlightIntensityScaleVersion = 2;
+        config.floodlightIntensityScaleVersion = 3;
         if (config.floodlightReflectionMultiplier < 0f)
         {
             config.floodlightReflectionMultiplier = 1f;
@@ -2182,6 +2188,7 @@ internal static class TlanSydneyAdapter
         config.goalSirenIntensityMultiplier = Mathf.Clamp(config.goalSirenIntensityMultiplier, 0.1f, 10f);
         Debug.Log("[SydneyTLANArena] Floodlight intensity multiplier=" + config.floodlightIntensityMultiplier.ToString("0.##") +
                   "x, effective maximum=" + config.floodlightIntensityMax.ToString("0.#") + ".");
+        if (migratedIntensity) SaveAdapterConfig(config);
         return config;
     }
 
@@ -2205,6 +2212,10 @@ internal static class TlanSydneyAdapter
             settings["floodlightFieldIlluminationMultiplier"] = fieldIlluminationValue.RootElement.Clone();
             using var intensityScaleVersionValue = System.Text.Json.JsonDocument.Parse(config.floodlightIntensityScaleVersion.ToString(CultureInfo.InvariantCulture));
             settings["floodlightIntensityScaleVersion"] = intensityScaleVersionValue.RootElement.Clone();
+            using var intensityMultiplierValue = System.Text.Json.JsonDocument.Parse(config.floodlightIntensityMultiplier.ToString(CultureInfo.InvariantCulture));
+            settings["floodlightIntensityMultiplier"] = intensityMultiplierValue.RootElement.Clone();
+            using var intensityMaximumValue = System.Text.Json.JsonDocument.Parse(config.floodlightIntensityMax.ToString(CultureInfo.InvariantCulture));
+            settings["floodlightIntensityMax"] = intensityMaximumValue.RootElement.Clone();
             File.WriteAllText(configPath, System.Text.Json.JsonSerializer.Serialize(settings,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
@@ -2449,8 +2460,8 @@ internal sealed class SydneyAdapterConfig
     // sun/night key, which is the shadow path supported by the game build.
     public bool floodlightShadows = false;
     public bool stickShadows = true;
-    public float floodlightFieldIlluminationMultiplier = 1.5f;
-    public int floodlightIntensityScaleVersion = 2;
+    public float floodlightFieldIlluminationMultiplier = 10f;
+    public int floodlightIntensityScaleVersion = 3;
     public float goalSirenIntensityMultiplier = 6f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
@@ -2743,6 +2754,7 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
     private float _maximum;
     private float _fallbackBaseIntensity;
     private int _renderingLayerMask = -1;
+    private int _cullingMask = ~0;
     private bool _shadowsEnabled = true;
     private GameObject _arenaRoot;
     private float _nextStatePoll;
@@ -2796,6 +2808,11 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
         }
     }
 
+    public void SetCullingMask(int mask)
+    {
+        _cullingMask = mask;
+    }
+
     public void SetShadowsEnabled(bool enabled)
     {
         _shadowsEnabled = enabled;
@@ -2827,6 +2844,13 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
         if (_lights == null)
         {
             return;
+        }
+
+        // TLAN can rewrite these masks when an F4 slider changes. Repair only
+        // the cheap culling state every frame so the crowd never gets a flash.
+        for (int i = 0; i < _lights.Length; i++)
+        {
+            if (_lights[i] != null && _lights[i].cullingMask != _cullingMask) _lights[i].cullingMask = _cullingMask;
         }
 
         if (Time.unscaledTime < _nextStatePoll)
@@ -2991,9 +3015,9 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
             {
                 light.enabled = shouldBeEnabled;
             }
-            if (light.cullingMask != ~0)
+            if (light.cullingMask != _cullingMask)
             {
-                light.cullingMask = ~0;
+                light.cullingMask = _cullingMask;
             }
             if (light.renderingLayerMask != _renderingLayerMask)
             {
@@ -3068,7 +3092,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             light.cookie = cookie;
             light.cullingMask = ~0;
             light.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
-            light.renderMode = LightRenderMode.Auto;
+            light.renderMode = LightRenderMode.ForcePixel;
             light.enabled = false;
             _fieldLights[i] = light;
         }
@@ -3634,17 +3658,15 @@ internal sealed class SydneyLampGlow : MonoBehaviour
 
         if (_glowMaterial.HasProperty("_EmissionColor"))
         {
-            float normalizedIntensity = Mathf.Clamp01(intensity / _maximumIntensity);
-            float nightLightCurve = Mathf.SmoothStep(0f, 1f, normalizedIntensity);
-            // The lamp mesh should read as a hot fixture, not as a second
-            // light source. The previous 3..18 HDR range, multiplied by the
-            // default 3x slider, overwhelmed scene bloom and produced
-            // oversized glowing balls around the lamps.
+            float normalizedIntensity = SydneyLightingSchedule.IntensityFraction(intensity);
+            float nightLightCurve = normalizedIntensity;
+            // Keep the controlled HDR ceiling, but use a linear 0..500 ramp
+            // so the TLAN slider no longer flattens or accelerates early.
             float scale = on ? Mathf.Lerp(0f, 1.5f, nightLightCurve) * _emissionMultiplier : 0f;
             _glowMaterial.SetColor("_EmissionColor", new Color(colour.r * scale, colour.g * scale, colour.b * scale, 1f));
         }
 
-        float baseScale = on ? Mathf.Lerp(0.03f, 0.28f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(intensity / _maximumIntensity))) : 0f;
+        float baseScale = on ? 0.28f * SydneyLightingSchedule.IntensityFraction(intensity) : 0f;
         if (_glowMaterial.HasProperty("_BaseColor"))
         {
             _glowMaterial.SetColor("_BaseColor", on
@@ -3660,8 +3682,8 @@ internal sealed class SydneyLampGlow : MonoBehaviour
 
         if (_panelOverlayMaterial != null)
         {
-            float normalizedIntensity = Mathf.Clamp01(intensity / _maximumIntensity);
-            float nightLightCurve = Mathf.SmoothStep(0f, 1f, normalizedIntensity);
+            float normalizedIntensity = SydneyLightingSchedule.IntensityFraction(intensity);
+            float nightLightCurve = normalizedIntensity;
             // Keep the measured panel shape, but let it build from zero and
             // stay below the bloom level that caused the spherical halo.
             float panelScale = on ? Mathf.Lerp(0f, 2.25f, nightLightCurve) * _emissionMultiplier : 0f;
