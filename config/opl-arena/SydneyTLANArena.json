@@ -4,7 +4,7 @@
     "floodlightIntensityMax": 2500.0,
     "floodlightEmissionMultiplier": 3.0,
     "floodlightReflectionMultiplier": 1.0,
-    "floodlightShadows": false,
+    "floodlightShadows": true,
     "goalSirenIntensityMultiplier": 6.0,
     "iceReflectionFilter": true,
     "overheadNettingEnabled": false

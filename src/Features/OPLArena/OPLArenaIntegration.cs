@@ -2260,7 +2260,9 @@ internal sealed class SydneyAdapterConfig
     public float floodlightIntensityMax = 2500f;
     public float floodlightEmissionMultiplier = 3f;
     public float floodlightReflectionMultiplier = 1f;
-    public bool floodlightShadows = false;
+    // Keep the Sydney runtime lights shadow-capable by default so stick
+    // shadows match the base game's persistent arena presentation.
+    public bool floodlightShadows = true;
     public float goalSirenIntensityMultiplier = 6f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
