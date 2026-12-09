@@ -4,7 +4,7 @@
     "floodlightIntensityMax": 500.0,
     "floodlightEmissionMultiplier": 3.0,
     "floodlightReflectionMultiplier": 1.0,
-    "floodlightShadows": true,
+    "floodlightShadows": false,
     "stickShadows": true,
     "floodlightFieldIlluminationMultiplier": 1.5,
     "floodlightIntensityScaleVersion": 2,

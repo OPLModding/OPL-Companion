@@ -18,14 +18,26 @@ client-only and activates when the TLAN Arena workshop mod is enabled. The
 `Show Puck Silhouette`, and is enabled by default.
 
 When enabled, the Companion supplies the Sydney arena, TLAN day/night skybox
-and lighting integration, Sydney-positioned floodlights, rectangular ice-light
-reflection contribution, goal-dome sirens and period lights, the optional
+and lighting integration, Sydney-positioned floodlights with adjustable field
+illumination, goal-dome sirens and period lights, the optional
 Locker Room stadium snapshot, and the TRL ice texture handling. When disabled,
 the standard TLAN arena behavior remains active and the Companion's OPL arena
 effects are disabled; TRL textures remain available in the Locker Room.
 
 Changing the toggle displays `Changes will be reflected next time you enter a
 server`. The arena selection is refreshed for the next arena load.
+
+`FLOODLIGHT FIELD ILLUMINATION` in `Settings > Game` adjusts the ice and board
+lighting live from 0x to 20x. Field beams aim downward with overlapping corner
+coverage. TLAN's live floodlight state controls activation, including dawn/dusk
+hysteresis; its natural sun lights the field during the day and its directional
+night key preserves the working stick shadows at night. Companion's spotlights
+provide illumination without additional scenery shadows.
+
+While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
+or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps
+TLAN's night shadow key from overriding the daytime sun. The saved TLAN settings
+are preserved, and normal thresholds continue to follow TLAN's controls.
 
 The client output includes `SydneyTLANArena.json`, `TLANArena_Defaults.json`, and
 the `AssetBundles/` directory beside `OPLServerBanners.dll`. The TLAN Arena

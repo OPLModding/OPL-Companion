@@ -199,8 +199,12 @@ internal static class TlanSydneyAdapter
     private static float _menuFogStartDistance;
     private static float _menuFogEndDistance;
     private static TlanMenuRenderConfig _runtimeLightingConfig;
-    private static Light _runtimeSun;
-    private static float _nextRuntimeSunSearch;
+    private static MethodInfo _tlanEffectiveHours;
+    private static MethodInfo _tlanSunHeight;
+    private static PropertyInfo _tlanFloodlightsOn;
+    private static readonly Dictionary<string, PropertyInfo> _tlanLightingSettings = new Dictionary<string, PropertyInfo>();
+    private static bool? _fallbackFloodlightsOn;
+    private static bool _legacyThresholdLogged;
 
     public static bool PatchInstalled => _patchInstalled;
 
@@ -1392,6 +1396,23 @@ internal static class TlanSydneyAdapter
             }
 
             Type floodlightsType = AccessTools.TypeByName("TLANArena.Lighting.ArenaFloodlights");
+            _tlanFloodlightsOn = floodlightsType == null ? null : AccessTools.Property(floodlightsType, "IsOn");
+            Type timeType = AccessTools.TypeByName("TLANArena.Lighting.TimeOfDay");
+            _tlanEffectiveHours = timeType == null ? null : AccessTools.Method(timeType, "EffectiveHours", Type.EmptyTypes);
+            _tlanSunHeight = timeType == null ? null : AccessTools.Method(timeType, "SunHeight", new[] { typeof(float) });
+            Type clientSettingsType = AccessTools.TypeByName("TLANArena.Config.ClientSettings");
+            foreach (string name in new[] { "FloodlightsEnabled", "FloodlightIntensity", "FloodlightOffIntensity", "FloodlightColorEnabled", "FloodlightColor", "FloodlightOnElevationDeg", "FloodlightHysteresisDeg" })
+            {
+                _tlanLightingSettings[name] = clientSettingsType == null ? null : AccessTools.Property(clientSettingsType, name);
+            }
+            MethodInfo thresholdGetter = _tlanLightingSettings["FloodlightOnElevationDeg"]?.GetGetMethod(true);
+            if (thresholdGetter != null)
+            {
+                // TLAN uses this value for BOTH lamp activation and its main
+                // directional night-shadow key. A legacy 90-degree setting
+                // otherwise replaces the natural sun throughout daylight.
+                _harmony.Patch(thresholdGetter, postfix: new HarmonyMethod(typeof(TlanSydneyAdapter), nameof(AfterFloodlightThresholdRead)));
+            }
             MethodInfo attachFloodlights = floodlightsType == null
                 ? null
                 : AccessTools.Method(floodlightsType, "Attach", new[] { typeof(GameObject) });
@@ -1579,8 +1600,9 @@ internal static class TlanSydneyAdapter
             runtimeLights.transform.SetParent(arenaRoot.transform, false);
             bool menuPreview = arenaRoot.GetComponent<SydneyMenuBackdropMarker>() != null;
             _adapterConfig = LoadAdapterConfig();
-            bool stickShadows = !menuPreview && _adapterConfig.stickShadows;
-            bool floodlightShadows = !menuPreview && (_adapterConfig.floodlightShadows || stickShadows);
+            // TLAN's main directional light provides the working stick-shadow
+            // path. Keep scenery shadows tied to it rather than to the masts.
+            bool floodlightShadows = false;
             Light[] nativeFloodlights = menuPreview ? new Light[0] : FindNativeFloodlights(arenaRoot, runtimeLights);
 
             ResolveFloodlightTransforms(arenaRoot, nativeFloodlights, out Vector3[] positions, out Vector3[] directions);
@@ -1633,13 +1655,13 @@ internal static class TlanSydneyAdapter
             Renderer floodlightStructureRenderer = FindRenderer(arenaRoot, "Floodlights");
             if (lampRenderer != null)
             {
-                lampRenderer.shadowCastingMode = menuPreview || !floodlightShadows
+                lampRenderer.shadowCastingMode = menuPreview
                     ? UnityEngine.Rendering.ShadowCastingMode.Off
                     : UnityEngine.Rendering.ShadowCastingMode.On;
             }
             if (floodlightStructureRenderer != null)
             {
-                floodlightStructureRenderer.shadowCastingMode = menuPreview || !floodlightShadows
+                floodlightStructureRenderer.shadowCastingMode = menuPreview
                     ? UnityEngine.Rendering.ShadowCastingMode.Off
                     : UnityEngine.Rendering.ShadowCastingMode.On;
             }
@@ -1659,10 +1681,8 @@ internal static class TlanSydneyAdapter
                 fieldIllumination.Initialize(
                     runtimeLightComponents,
                     positions,
-                    directions,
                     panelCookie,
                     _adapterConfig.floodlightFieldIlluminationMultiplier,
-                    _adapterConfig.stickShadows,
                     arenaRoot);
             }
 
@@ -2232,79 +2252,56 @@ internal static class TlanSydneyAdapter
         baseIntensity = Mathf.Max(0f, config.floodlightIntensity);
         colour = config.floodlightColorEnabled ? config.floodlightColor : Color.white;
 
-        if (!config.floodlightsEnabled)
+        // Read live settings, including changes in F4, instead of retaining a
+        // stale copy of client.json. Never derive time from the directional
+        // light: TLAN tilts it overhead to create reliable night shadows.
+        bool lampsEnabled = ReadTlanLightingSetting("FloodlightsEnabled", config.floodlightsEnabled);
+        baseIntensity = ReadTlanLightingSetting("FloodlightIntensity", config.floodlightIntensity);
+        colour = ReadTlanLightingSetting("FloodlightColorEnabled", config.floodlightColorEnabled)
+            ? ReadTlanLightingSetting("FloodlightColor", config.floodlightColor) : Color.white;
+        if (!lampsEnabled)
         {
-            enabled = config.floodlightOffIntensity > 0.01f;
-            baseIntensity = Mathf.Max(0f, config.floodlightOffIntensity);
+            enabled = false;
+            baseIntensity = 0f;
             return true;
         }
 
-        float sunElevation;
-        if (TryGetSunElevation(arenaRoot, out sunElevation))
+        if (_tlanFloodlightsOn != null)
         {
-            enabled = sunElevation <= config.floodlightOnElevationDeg;
+            enabled = (bool)_tlanFloodlightsOn.GetValue(null, null);
             return true;
         }
 
-        // Compatibility fallback for TLAN builds that expose neither active
-        // native lamps nor a usable directional sun. Manual settings remain
-        // deterministic; real-time settings use the local clock, matching
-        // TLAN's default host-local fallback.
-        if (string.Equals(config.timeSource, "Manual", StringComparison.OrdinalIgnoreCase))
-        {
-            enabled = config.GetNightFactor() > 0.01f;
-        }
-        else
-        {
-            float hour = (float)DateTime.Now.TimeOfDay.TotalHours;
-            enabled = hour < 6f || hour >= 18f;
-        }
-
+        float hours = _tlanEffectiveHours != null
+            ? (float)_tlanEffectiveHours.Invoke(null, null)
+            : string.Equals(config.timeSource, "Manual", StringComparison.OrdinalIgnoreCase)
+                ? config.manualHour : (float)DateTime.Now.TimeOfDay.TotalHours;
+        float elevation = _tlanSunHeight != null
+            ? Mathf.Asin(Mathf.Clamp((float)_tlanSunHeight.Invoke(null, new object[] { hours }), -1f, 1f)) * Mathf.Rad2Deg
+            : SydneyLightingSchedule.SunElevation(hours);
+        float threshold = SydneyLightingSchedule.NormalizeThreshold(ReadTlanLightingSetting("FloodlightOnElevationDeg", config.floodlightOnElevationDeg));
+        float hysteresis = ReadTlanLightingSetting("FloodlightHysteresisDeg", config.floodlightHysteresisDeg);
+        enabled = SydneyLightingSchedule.ShouldEnable(elevation, threshold, hysteresis, _fallbackFloodlightsOn);
+        _fallbackFloodlightsOn = enabled;
         return true;
     }
 
-    private static bool TryGetSunElevation(GameObject arenaRoot, out float elevation)
+    private static T ReadTlanLightingSetting<T>(string name, T fallback)
     {
-        Light bestSun = RenderSettings.sun;
-        if (bestSun == null || bestSun.type != LightType.Directional)
+        return _tlanLightingSettings.TryGetValue(name, out PropertyInfo property) && property != null
+            ? (T)property.GetValue(null, null) : fallback;
+    }
+
+    private static void AfterFloodlightThresholdRead(ref float __result)
+    {
+        if (!IsOplArenaEnabled()) return;
+        float threshold = SydneyLightingSchedule.NormalizeThreshold(__result);
+        if (threshold != __result && !_legacyThresholdLogged)
         {
-            if (Time.unscaledTime >= _nextRuntimeSunSearch || _runtimeSun == null)
-            {
-                _runtimeSun = null;
-                Light[] sceneLights = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
-                float bestIntensity = -1f;
-                for (int i = 0; i < sceneLights.Length; i++)
-                {
-                    Light candidate = sceneLights[i];
-                    if (candidate == null || candidate.type != LightType.Directional ||
-                        (arenaRoot != null && candidate.transform.IsChildOf(arenaRoot.transform)) ||
-                        candidate.gameObject.name.IndexOf("Flood", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        continue;
-                    }
-
-                    if (candidate.intensity > bestIntensity)
-                    {
-                        _runtimeSun = candidate;
-                        bestIntensity = candidate.intensity;
-                    }
-                }
-
-                _nextRuntimeSunSearch = Time.unscaledTime + 1f;
-            }
-
-            bestSun = _runtimeSun;
+            Debug.Log("[SydneyTLANArena] Using the 3-degree twilight threshold in place of the legacy all-day floodlight setting; TLAN's natural daytime sun and night shadows remain active.");
+            _legacyThresholdLogged = true;
         }
-
-        if (bestSun == null)
-        {
-            elevation = 0f;
-            return false;
-        }
-
-        Vector3 lightDirection = -bestSun.transform.forward;
-        elevation = Mathf.Asin(Mathf.Clamp(lightDirection.y, -1f, 1f)) * Mathf.Rad2Deg;
-        return true;
+        __result = threshold;
     }
 
     private static bool IsSydneySkyRenderer(Renderer renderer)
@@ -2415,8 +2412,12 @@ internal static class TlanSydneyAdapter
         _arenaRootProperty = null;
         _adapterConfig = null;
         _runtimeLightingConfig = null;
-        _runtimeSun = null;
-        _nextRuntimeSunSearch = 0f;
+        _tlanEffectiveHours = null;
+        _tlanSunHeight = null;
+        _tlanFloodlightsOn = null;
+        _tlanLightingSettings.Clear();
+        _fallbackFloodlightsOn = null;
+        _legacyThresholdLogged = false;
         _sydneyPrefab = null;
         var settings = CompanionUI.View<UISettings>()?.View;
         (settings?.Q<VisualElement>("SydneyTLANArenaOplToggleRow") ??
@@ -2440,9 +2441,9 @@ internal sealed class SydneyAdapterConfig
     public float floodlightIntensityMax = 500f;
     public float floodlightEmissionMultiplier = 3f;
     public float floodlightReflectionMultiplier = 1f;
-    // Keep the Sydney runtime lights shadow-capable by default so stick
-    // shadows match the base game's persistent arena presentation.
-    public bool floodlightShadows = true;
+    // Retained for older config files. Shadows now use TLAN's main directional
+    // sun/night key, which is the shadow path supported by the game build.
+    public bool floodlightShadows = false;
     public bool stickShadows = true;
     public float floodlightFieldIlluminationMultiplier = 1.5f;
     public int floodlightIntensityScaleVersion = 2;
@@ -2943,6 +2944,16 @@ internal sealed class SydneyFloodlightIntensity : MonoBehaviour
             nativeColor = independentColor;
         }
 
+        // The live TLAN state is authoritative even after TLAN has written
+        // directly to these lights. In particular, stale external writes must
+        // not leave Companion's illumination enabled during daylight.
+        if (independentStateAvailable)
+        {
+            nativeLightsOn = independentLightsOn;
+            nativeIntensity = independentLightsOn ? independentIntensity : 0f;
+            nativeColor = independentColor;
+        }
+
         for (int i = 0; i < _lights.Length; i++)
         {
             Light light = _lights[i];
@@ -3019,7 +3030,6 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
     private Light[] _sourceLights;
     private Light[] _fieldLights;
     private float _multiplier;
-    private bool _stickShadows;
     private GameObject _arenaRoot;
     private float _nextStatePoll;
     private float _nextStickScan;
@@ -3027,15 +3037,12 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
     public void Initialize(
         Light[] sourceLights,
         Vector3[] positions,
-        Vector3[] directions,
         Texture2D cookie,
         float multiplier,
-        bool stickShadows,
         GameObject arenaRoot)
     {
         _sourceLights = sourceLights ?? new Light[0];
         _multiplier = Mathf.Clamp(multiplier, 0f, 20f);
-        _stickShadows = stickShadows;
         _arenaRoot = arenaRoot;
         int lightCount = positions == null ? 0 : positions.Length;
         _fieldLights = new Light[lightCount];
@@ -3044,16 +3051,18 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             GameObject lightRoot = new GameObject("SydneyFieldFloodlight_" + i);
             lightRoot.transform.SetParent(transform, false);
             lightRoot.transform.localPosition = positions[i];
-            Vector3 direction = directions != null && i < directions.Length
-                ? directions[i]
-                : Vector3.down;
+            // Aim into the mast's quadrant of the rink. Horizontal fixture
+            // normals miss the nearby corner; a downward aim gives each
+            // corner a strong local beam with overlap toward centre ice.
+            Vector3 target = new Vector3(Mathf.Sign(positions[i].x) * 10f, 0f, Mathf.Sign(positions[i].z) * 16f);
+            Vector3 direction = (target - positions[i]).normalized;
             lightRoot.transform.localRotation = Quaternion.LookRotation(direction, Vector3.up);
 
             Light light = lightRoot.AddComponent<Light>();
             light.type = LightType.Spot;
             light.range = 220f;
             light.spotAngle = 95f;
-            light.innerSpotAngle = 55f;
+            light.innerSpotAngle = 75f;
             light.cookie = cookie;
             light.cullingMask = ~0;
             light.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
@@ -3142,11 +3151,11 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             fieldLight.color = sourceColour;
             fieldLight.enabled = fieldIntensity > 0.01f;
             fieldLight.renderingLayerMask = (int)FieldIlluminationRenderingLayer;
-            fieldLight.shadows = _stickShadows ? LightShadows.Soft : LightShadows.None;
-            fieldLight.shadowStrength = _stickShadows ? 0.85f : 0f;
-            fieldLight.shadowBias = _stickShadows ? 0.03f : 0f;
-            fieldLight.shadowNormalBias = _stickShadows ? 0.4f : 0f;
-            fieldLight.shadowNearPlane = _stickShadows ? 0.5f : 0.1f;
+            // The main directional light (TLAN sun/night key) owns shadows.
+            // Field beams contribute illumination only, keeping the existing
+            // reliable stick shadows and avoiding extra scenery silhouettes.
+            fieldLight.shadows = LightShadows.None;
+            fieldLight.shadowStrength = 0f;
         }
     }
 
