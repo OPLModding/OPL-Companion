@@ -496,7 +496,7 @@ internal static class TlanSydneyAdapter
         {
             name = "SydneyTLANArenaFieldIlluminationSlider",
             lowValue = 0f,
-            highValue = 10f,
+            highValue = 20f,
             value = GetFieldIlluminationMultiplier(),
             direction = SliderDirection.Horizontal,
             showInputField = true
@@ -508,7 +508,7 @@ internal static class TlanSydneyAdapter
         slider.RegisterCallback<AttachToPanelEvent>(_ => StyleOplArenaSlider(slider));
         slider.RegisterValueChangedCallback(change =>
         {
-            float value = Mathf.Clamp(change.newValue, 0f, 10f);
+            float value = Mathf.Clamp(change.newValue, 0f, 20f);
             slider.SetValueWithoutNotify(value);
             SetFieldIlluminationMultiplier(value);
         });
@@ -539,7 +539,7 @@ internal static class TlanSydneyAdapter
     private static float GetFieldIlluminationMultiplier()
     {
         _adapterConfig ??= LoadAdapterConfig();
-        return Mathf.Clamp(_adapterConfig.floodlightFieldIlluminationMultiplier, 0f, 10f);
+        return Mathf.Clamp(_adapterConfig.floodlightFieldIlluminationMultiplier, 0f, 20f);
     }
 
     private static VisualElement FindSettingsRowByLabel(VisualElement root, string labelText)
@@ -644,7 +644,7 @@ internal static class TlanSydneyAdapter
     private static void SetFieldIlluminationMultiplier(float multiplier)
     {
         _adapterConfig ??= LoadAdapterConfig();
-        float clamped = Mathf.Clamp(multiplier, 0f, 10f);
+        float clamped = Mathf.Clamp(multiplier, 0f, 20f);
         if (Mathf.Abs(_adapterConfig.floodlightFieldIlluminationMultiplier - clamped) < 0.001f)
         {
             return;
@@ -1662,7 +1662,8 @@ internal static class TlanSydneyAdapter
                     directions,
                     panelCookie,
                     _adapterConfig.floodlightFieldIlluminationMultiplier,
-                    _adapterConfig.stickShadows);
+                    _adapterConfig.stickShadows,
+                    arenaRoot);
             }
 
             Debug.Log("[SydneyTLANArena] Created " + (menuPreview ? "lightweight menu floodlight panels" : "4 runtime floodlights at the Sydney lamp-array positions") +
@@ -1870,6 +1871,9 @@ internal static class TlanSydneyAdapter
                 }
                 if (fieldSurfaceRenderer)
                 {
+                    // Keep the base rendering layer so TLAN's natural sun
+                    // still illuminates the field during daylight.
+                    renderingLayerMask |= 1u;
                     renderingLayerMask &= ~floodlightRenderingLayer;
                     renderingLayerMask |= fieldIlluminationRenderingLayer;
                 }
@@ -2140,7 +2144,7 @@ internal static class TlanSydneyAdapter
         config.floodlightIntensityMultiplier = Mathf.Clamp(config.floodlightIntensityMultiplier, 1f, 5f);
         config.floodlightIntensityMax = Mathf.Clamp(config.floodlightIntensityMax, 1f, 500f);
         config.floodlightEmissionMultiplier = Mathf.Clamp(config.floodlightEmissionMultiplier, 0.1f, 10f);
-        config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 10f);
+        config.floodlightFieldIlluminationMultiplier = Mathf.Clamp(config.floodlightFieldIlluminationMultiplier, 0f, 20f);
         config.floodlightIntensityScaleVersion = 2;
         if (config.floodlightReflectionMultiplier < 0f)
         {
@@ -3016,6 +3020,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
     private Light[] _fieldLights;
     private float _multiplier;
     private bool _stickShadows;
+    private GameObject _arenaRoot;
     private float _nextStatePoll;
     private float _nextStickScan;
 
@@ -3025,11 +3030,13 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
         Vector3[] directions,
         Texture2D cookie,
         float multiplier,
-        bool stickShadows)
+        bool stickShadows,
+        GameObject arenaRoot)
     {
         _sourceLights = sourceLights ?? new Light[0];
-        _multiplier = Mathf.Clamp(multiplier, 0f, 10f);
+        _multiplier = Mathf.Clamp(multiplier, 0f, 20f);
         _stickShadows = stickShadows;
+        _arenaRoot = arenaRoot;
         int lightCount = positions == null ? 0 : positions.Length;
         _fieldLights = new Light[lightCount];
         for (int i = 0; i < lightCount; i++)
@@ -3063,7 +3070,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
 
     public void SetMultiplier(float multiplier)
     {
-        _multiplier = Mathf.Clamp(multiplier, 0f, 10f);
+        _multiplier = Mathf.Clamp(multiplier, 0f, 20f);
         _nextStatePoll = 0f;
     }
 
@@ -3108,6 +3115,20 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
             }
         }
 
+        bool tlanFloodlightsOn = TlanSydneyAdapter.IsOplArenaEnabled();
+        if (tlanFloodlightsOn && TlanSydneyAdapter.TryGetIndependentFloodlightState(
+                _arenaRoot,
+                out bool scheduledFloodlightsOn,
+                out _,
+                out _))
+        {
+            tlanFloodlightsOn = scheduledFloodlightsOn;
+        }
+        if (!tlanFloodlightsOn)
+        {
+            sourceOn = false;
+        }
+
         float fieldIntensity = sourceOn ? sourceIntensity * _multiplier : 0f;
         for (int i = 0; i < _fieldLights.Length; i++)
         {
@@ -3148,6 +3169,7 @@ internal sealed class SydneyFloodlightFieldIllumination : MonoBehaviour
                     continue;
                 }
 
+                renderer.renderingLayerMask |= 1u;
                 renderer.renderingLayerMask |= FieldIlluminationRenderingLayer;
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
                 renderer.receiveShadows = true;
