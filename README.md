@@ -70,9 +70,11 @@ lights always run at a fixed 3x during intermission or a warmup test, independen
 of either siren slider.
 
 The red siren uses two emissive rounded vertical glass bars, 180 degrees apart,
-rotating with two narrow red spotlights pitched slightly down to sweep nearby
-boards and ice. The bars use an emissive material with white specular hotspots
-disabled; the transparent outer cover has fixed opacity and no emission.
+with two horizontal red spotlights and two visible tapered red cones rotating
+together. The transparent cones fade out over 5m and remain visible independently
+of the renderer's real-light budget. The bars use an emissive material with white
+specular hotspots disabled; the transparent outer cover has fixed opacity and
+no emission.
 The bars also keep the same opacity across intensity and speed adjustments.
 Intermission uses a steady green emitter with no rotating parts. The scoring
 rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live

@@ -4551,7 +4551,6 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private const int RuntimeLightLayer = 2;
         private const float SirenConeRange = 12f;
         private const float SirenEmitterRadius = 0.145f;
-        private const float SirenBeamDownwardSlope = 0.35f;
         private const float SirenAssemblyScale = 0.84f;
         private const float PeriodAmbientRange = 12f;
         private const float RotationSpeed = 720f;
@@ -4573,6 +4572,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly GameObject _glassDomeObject;
         private readonly Renderer[] _blades;
         private readonly Light[] _beamLights;
+        private readonly SydneySirenBeamVisual _beamVisual;
         private readonly Light _periodLight;
         private readonly Renderer _periodEmitterRenderer;
         private readonly Color _sirenColor = new Color(1f, 0f, 0f, 1f);
@@ -4661,17 +4661,13 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 // from a fixed point at the middle of the dome.
                 Vector3 radial = i == 0 ? Vector3.forward : Vector3.back;
                 beamObject.transform.localPosition = radial * SirenEmitterRadius;
-                // The beacons sit above the boards. Level 5m cones never
-                // reached the ice; pitch both opposing beams down slightly
-                // and give them enough reach to sweep the nearby surfaces.
-                beamObject.transform.localRotation = Quaternion.LookRotation(
-                    radial + Vector3.down * SirenBeamDownwardSlope, Vector3.up);
+                beamObject.transform.localRotation = Quaternion.LookRotation(radial, Vector3.up);
                 beamObject.layer = RuntimeLightLayer;
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
                 beam.range = SirenConeRange;
-                beam.spotAngle = 44f;
-                beam.innerSpotAngle = 28f;
+                beam.spotAngle = 32f;
+                beam.innerSpotAngle = 18f;
                 beam.color = _sirenColor;
                 beam.intensity = 0f;
                 beam.shadows = LightShadows.None;
@@ -4683,6 +4679,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 beam.enabled = false;
                 _beamLights[i] = beam;
             }
+            _beamVisual = new SydneySirenBeamVisual(_beamLights, RuntimeLightLayer);
 
             GameObject periodLightObject = new GameObject("SydneyGoalEndOfPeriodGreenLight");
             periodLightObject.transform.SetParent(domeRenderer.transform, false);
@@ -4723,7 +4720,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
                       (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
                       "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
-                      ", opposing downward beams range=" + SirenConeRange + "m.");
+                      ", two horizontal visible cones and opposing spotlights, light range=" + SirenConeRange + "m.");
             SetActive(false);
         }
 
@@ -4827,6 +4824,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
         public void MaintainMaterialBindings()
         {
+            _beamVisual.MaintainMaterials();
             if (_domeRenderer != null && _domeRenderer.sharedMaterial != _domeMaterial)
             {
                 _domeRenderer.sharedMaterial = _domeMaterial;
@@ -4851,6 +4849,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
         public void Dispose()
         {
+            _beamVisual.Dispose();
             if (_rotorRoot != null)
             {
                 UnityEngine.Object.Destroy(_rotorRoot);
@@ -4905,6 +4904,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 _beamLights[i].enabled = active && _intensityMultiplier > 0f;
                 _beamLights[i].intensity = active ? SirenBeamIntensity * _intensityMultiplier : 0f;
             }
+            _beamVisual.SetActive(active, _intensityMultiplier);
 
             bool periodActive = !active && _periodLightActive;
             _periodLight.enabled = periodActive;
