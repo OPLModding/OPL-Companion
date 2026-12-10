@@ -63,7 +63,7 @@ floodlights are on. With `iceReflectionFilter` enabled, the live game ice has
 direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
-`GOAL SIREN INTENSITY` adjusts only the red scoring sirens from 0x to 3x
+`GOAL SIREN INTENSITY` adjusts only the red scoring sirens from 1x to 10x
 (default 1x). Older files using the previous 6x built-in default are migrated
 to 1x; other saved values are clamped to the slider range. The green period
 lights always run at a fixed 3x during intermission or a warmup test, independent
@@ -76,7 +76,9 @@ spotlights remain continuously on while sweeping their surroundings. Emission
 uses TLAN's bloom when enabled. Two faint additive beams use a soft radial and
 distance fade over 4m, with camera-facing haze instead of solid cone shells.
 The actual spotlights have a broad soft edge around a narrow core so their
-surface illumination sweeps gradually. White specular hotspots
+surface illumination sweeps gradually. They illuminate lit surfaces within
+their 12m cones without additional shadows; their horizontal aim limits ice
+coverage. The visible haze itself is only a visual effect. White specular hotspots
 are disabled, and the cover/bar opacity stays fixed throughout the pulse.
 Intermission uses a steady green emitter with no rotating parts. The scoring
 rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live

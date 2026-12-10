@@ -91,7 +91,7 @@ internal sealed class SydneySirenBeamVisual
 
     internal void SetActive(bool active, float multiplier)
     {
-        float intensity = Mathf.Clamp(multiplier, 0f, 3f);
+        float intensity = Mathf.Clamp(multiplier, 0f, SydneyAdapterConfig.MaxSirenIntensity);
         UpdateGlow(active ? intensity : 0f, 1f);
         foreach (LineRenderer renderer in _renderers)
         {
@@ -101,7 +101,7 @@ internal sealed class SydneySirenBeamVisual
 
     internal void UpdateGlow(float multiplier, float pulse)
     {
-        float intensity = Mathf.Clamp(multiplier, 0f, 3f) * Mathf.Clamp(pulse, 0.88f, 1f);
+        float intensity = Mathf.Clamp(multiplier, 0f, SydneyAdapterConfig.MaxSirenIntensity) * Mathf.Clamp(pulse, 0.88f, 1f);
         Color colour = new Color(1.2f * intensity, 0f, 0f, BeamOpacity);
         if (_material != null)
         {

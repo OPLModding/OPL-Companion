@@ -584,8 +584,8 @@ internal static class TlanSydneyAdapter
         Slider slider = new Slider
         {
             name = "SydneyTLANArenaGoalLightIntensitySlider",
-            lowValue = 0f,
-            highValue = 3f,
+            lowValue = SydneyAdapterConfig.MinSirenIntensity,
+            highValue = SydneyAdapterConfig.MaxSirenIntensity,
             value = GetGoalSirenIntensityMultiplier(),
             direction = SliderDirection.Horizontal,
             showInputField = true
@@ -597,7 +597,7 @@ internal static class TlanSydneyAdapter
         slider.RegisterCallback<AttachToPanelEvent>(_ => StyleOplArenaSlider(slider));
         slider.RegisterValueChangedCallback(change =>
         {
-            float value = Mathf.Clamp(change.newValue, 0f, 3f);
+            float value = Mathf.Clamp(change.newValue, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             slider.SetValueWithoutNotify(value);
             SetGoalSirenIntensityMultiplier(value);
         });
@@ -707,13 +707,13 @@ internal static class TlanSydneyAdapter
     private static float GetGoalSirenIntensityMultiplier()
     {
         _adapterConfig ??= LoadAdapterConfig();
-        return Mathf.Clamp(_adapterConfig.goalSirenIntensityMultiplier, 0f, 3f);
+        return Mathf.Clamp(_adapterConfig.goalSirenIntensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
     }
 
     private static void SetGoalSirenIntensityMultiplier(float multiplier)
     {
         _adapterConfig ??= LoadAdapterConfig();
-        float clamped = Mathf.Clamp(multiplier, 0f, 3f);
+        float clamped = Mathf.Clamp(multiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         if (Mathf.Abs(_adapterConfig.goalSirenIntensityMultiplier - clamped) < 0.001f)
         {
             return;
@@ -2421,7 +2421,7 @@ internal static class TlanSydneyAdapter
             config.floodlightReflectionMultiplier = 1f;
         }
         config.floodlightReflectionMultiplier = Mathf.Clamp(config.floodlightReflectionMultiplier, 0f, 5f);
-        config.goalSirenIntensityMultiplier = Mathf.Clamp(config.goalSirenIntensityMultiplier, 0f, 3f);
+        config.goalSirenIntensityMultiplier = Mathf.Clamp(config.goalSirenIntensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         config.goalSirenRotationSpeedMultiplier = Mathf.Clamp(config.goalSirenRotationSpeedMultiplier, 0f, 3f);
         config.goalSirenIntensityScaleVersion = 1;
         Debug.Log("[SydneyTLANArena] Floodlight intensity multiplier=" + config.floodlightIntensityMultiplier.ToString("0.##") +
@@ -2697,6 +2697,9 @@ internal static class TlanSydneyAdapter
 
 internal sealed class SydneyAdapterConfig
 {
+    public const float MinSirenIntensity = 1f;
+    public const float MaxSirenIntensity = 10f;
+
     public bool oplArenaEnabled = true;
     public float floodlightIntensityMultiplier = 1f;
     public float floodlightIntensityMax = 500f;
@@ -4143,7 +4146,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
     public void SetIntensityMultiplier(float intensityMultiplier)
     {
-        float clamped = Mathf.Clamp(intensityMultiplier, 0f, 3f);
+        float clamped = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         for (int i = 0; i < _units.Count; i++)
         {
             _units[i].SetIntensityMultiplier(clamped);
@@ -4598,7 +4601,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _sourceDomeLayer = domeRenderer.gameObject.layer;
             _sourceDomeMaterials = domeRenderer.sharedMaterials;
             _side = side;
-            _intensityMultiplier = Mathf.Clamp(intensityMultiplier, 0f, 3f);
+            _intensityMultiplier = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             _rotationSpeedMultiplier = Mathf.Clamp(rotationSpeedMultiplier, 0f, 3f);
             Material domeGlassMaterial = CreateGlassMaterial("Sydney Goal Dome Glass (Runtime)");
             // Draw the clear cover after the inner bars. Its tint and opacity
@@ -4782,7 +4785,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
         public void SetIntensityMultiplier(float intensityMultiplier)
         {
-            _intensityMultiplier = Mathf.Clamp(intensityMultiplier, 0f, 3f);
+            _intensityMultiplier = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             bool active = _manualActive || _goalActive;
             SetActive(active);
         }
