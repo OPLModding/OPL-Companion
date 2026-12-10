@@ -2563,7 +2563,7 @@ internal static class TlanSydneyAdapter
         __result = threshold;
     }
 
-    private static bool IsSydneySkyRenderer(Renderer renderer)
+    internal static bool IsSydneySkyRenderer(Renderer renderer)
     {
         string objectName = renderer.gameObject.name;
         if (IsSkyName(objectName))
@@ -4116,13 +4116,16 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
         Renderer positiveDome = FindRenderer(arenaRoot, "GoalDome_0");
         Renderer negativeDome = FindRenderer(arenaRoot, "GoalDome_1");
+        Bounds lightingBounds = GetSirenLightingBounds(arenaRoot);
         if (positiveDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(positiveDome, 1, intensityMultiplier, rotationSpeedMultiplier));
+            _units.Add(new SydneyGoalSirenUnit(positiveDome, 1, intensityMultiplier, rotationSpeedMultiplier,
+                GetSirenLightRange(positiveDome.transform.position, lightingBounds)));
         }
         if (negativeDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(negativeDome, -1, intensityMultiplier, rotationSpeedMultiplier));
+            _units.Add(new SydneyGoalSirenUnit(negativeDome, -1, intensityMultiplier, rotationSpeedMultiplier,
+                GetSirenLightRange(negativeDome.transform.position, lightingBounds)));
         }
 
         if (_units.Count == 0)
@@ -4514,6 +4517,33 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         return null;
     }
 
+    private static Bounds GetSirenLightingBounds(GameObject arenaRoot)
+    {
+        Bounds bounds = new Bounds(arenaRoot.transform.position, Vector3.zero);
+        foreach (MeshRenderer renderer in arenaRoot.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (TlanSydneyAdapter.IsSydneySkyRenderer(renderer) ||
+                renderer.name.StartsWith("Env_", StringComparison.OrdinalIgnoreCase) ||
+                renderer.name.StartsWith("Bridge_", StringComparison.OrdinalIgnoreCase) ||
+                renderer.name.StartsWith("Sydney", StringComparison.Ordinal)) continue;
+            // The harbour, skyline and bridge backdrop span over a kilometre.
+            // Measure only the stadium/stands and exclude runtime effects.
+            bounds.Encapsulate(renderer.bounds);
+        }
+        return bounds;
+    }
+
+    private static float GetSirenLightRange(Vector3 source, Bounds arenaBounds)
+    {
+        Vector3 delta = source - arenaBounds.center;
+        Vector3 extent = arenaBounds.extents;
+        Vector3 farthest = new Vector3(Mathf.Abs(delta.x) + extent.x,
+            Mathf.Abs(delta.y) + extent.y, Mathf.Abs(delta.z) + extent.z);
+        // Unity lights need a finite culling radius. Put it beyond even the
+        // farthest stadium corner; distance attenuation determines visible reach.
+        return Mathf.Max(1f, farthest.magnitude * 1.25f);
+    }
+
     private void OnDestroy()
     {
         Release();
@@ -4552,7 +4582,6 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     private sealed class SydneyGoalSirenUnit
     {
         private const int RuntimeLightLayer = 2;
-        private const float SirenConeRange = 12f;
         private const float SirenEmitterRadius = 0.145f;
         private const float SirenAssemblyScale = 0.84f;
         private const float PeriodAmbientRange = 12f;
@@ -4594,7 +4623,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         public int Side => _side;
         public bool NeedsTick => _manualActive || _goalActive;
 
-        public SydneyGoalSirenUnit(Renderer domeRenderer, int side, float intensityMultiplier, float rotationSpeedMultiplier)
+        public SydneyGoalSirenUnit(Renderer domeRenderer, int side, float intensityMultiplier, float rotationSpeedMultiplier, float lightRange)
         {
             _sourceDomeRenderer = domeRenderer;
             _sourceDomeWasEnabled = domeRenderer.enabled;
@@ -4690,7 +4719,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 beamObject.layer = RuntimeLightLayer;
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
-                beam.range = SirenConeRange;
+                beam.range = lightRange;
                 // Keep a narrow core with a generous penumbra so surfaces
                 // brighten and fade gradually as the pair sweeps past.
                 beam.spotAngle = 26f;
@@ -4747,7 +4776,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
                       (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
                       "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
-                      ", two horizontal feathered beams and opposing soft-edged spotlights, light range=" + SirenConeRange + "m.");
+                      ", two horizontal feathered beams and opposing soft-edged spotlights, arena lighting envelope=" + lightRange.ToString("0.#") + "m.");
             SetActive(false);
         }
 

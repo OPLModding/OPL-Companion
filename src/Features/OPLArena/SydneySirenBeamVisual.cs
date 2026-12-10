@@ -10,7 +10,7 @@ namespace OPLServerBanners.OPLArena;
 // surface. The two real spotlights handle illumination of the surroundings.
 internal sealed class SydneySirenBeamVisual
 {
-    private const float VisibleLength = 4f;
+    private const float HazeHalfDistance = 8f;
     private const float BeamOpacity = 0.065f;
     private readonly LineRenderer[] _renderers;
     private readonly Material _material;
@@ -26,7 +26,10 @@ internal sealed class SydneySirenBeamVisual
             return;
         }
 
-        _fade = CreateFade();
+        // Match the arena-sized spotlight envelope. Distance fading is defined
+        // in metres, so brightness changes visible reach without moving a cap.
+        float length = Mathf.Max(1f, lights[0].range);
+        _fade = CreateFade(length);
         _material = new Material(shader)
         {
             name = "Sydney Siren Soft Red Haze (Runtime)",
@@ -75,10 +78,10 @@ internal sealed class SydneySirenBeamVisual
             renderer.startColor = Color.white;
             renderer.endColor = Color.white;
             renderer.startWidth = 0.05f;
-            renderer.endWidth = 2f * Mathf.Tan(lights[i].spotAngle * 0.5f * Mathf.Deg2Rad) * VisibleLength;
+            renderer.endWidth = 2f * Mathf.Tan(lights[i].spotAngle * 0.5f * Mathf.Deg2Rad) * length;
             renderer.positionCount = 2;
             renderer.SetPosition(0, Vector3.zero);
-            renderer.SetPosition(1, Vector3.forward * VisibleLength);
+            renderer.SetPosition(1, Vector3.forward * length);
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off;
@@ -133,9 +136,9 @@ internal sealed class SydneySirenBeamVisual
         if (_material.HasProperty(property)) _material.SetFloat(property, value);
     }
 
-    private static Texture2D CreateFade()
+    private static Texture2D CreateFade(float length)
     {
-        const int width = 128;
+        const int width = 1024;
         const int height = 64;
         Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true)
         {
@@ -155,10 +158,16 @@ internal sealed class SydneySirenBeamVisual
             {
                 // LineRenderer stretches U along the beam and V across it.
                 float along = x / (float)(width - 1);
-                float distance = Mathf.SmoothStep(0f, 1f, along / 0.025f) *
-                                 Mathf.Exp(-2.6f * along) *
-                                 Mathf.SmoothStep(0f, 1f, (1f - along) / 0.3f);
-                pixels[y * width + x] = new Color(1f, 1f, 1f, radial * distance);
+                float metres = along * length;
+                float ratio = metres / HazeHalfDistance;
+                // A softened inverse-square falloff has no nearby endpoint.
+                // Multiplying brightness in UpdateGlow naturally reveals more
+                // of the distant tail at higher settings. The final fade lies
+                // outside the authored arena and prevents a terminal edge.
+                float attenuation = 1f / (1f + ratio * ratio);
+                float sourceFade = Mathf.SmoothStep(0f, 1f, metres / 0.15f);
+                float envelopeFade = Mathf.SmoothStep(0f, 1f, (1f - along) / 0.2f);
+                pixels[y * width + x] = new Color(1f, 1f, 1f, radial * sourceFade * attenuation * envelopeFade);
             }
         }
         texture.SetPixels(pixels);

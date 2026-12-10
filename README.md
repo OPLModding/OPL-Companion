@@ -73,13 +73,16 @@ The red emergency beacon has a compact emissive lamp and two rounded glass bars,
 180 degrees apart, with two narrow horizontal red spotlights rotating together.
 The lamp/bars have a subtle 88-100% glow pulse twice per revolution; the real
 spotlights remain continuously on while sweeping their surroundings. Emission
-uses TLAN's bloom when enabled. Two faint additive beams use a soft radial and
-distance fade over 4m, with camera-facing haze instead of solid cone shells.
+uses TLAN's bloom when enabled. Two faint additive beams use soft radial edges
+and distance attenuation, with camera-facing haze instead of solid cone shells.
+Their envelope covers the stadium/stands (excluding harbour/sky scenery); haze
+fades with physical distance, so higher intensity reveals more of the distant tail.
 The actual spotlights have a broad soft edge around a narrow core so their
-surface illumination sweeps gradually. They illuminate lit surfaces within
-their 12m cones without additional shadows; their horizontal aim limits ice
-coverage. The visible haze itself is only a visual effect. White specular hotspots
-are disabled, and the cover/bar opacity stays fixed throughout the pulse.
+surface illumination sweeps gradually with Unity's distance attenuation and
+no added shadows. Both spotlights share the arena-sized envelope, removing the
+previous 12m light limit and 4m haze limit. The visible haze itself is only a
+visual effect. White specular hotspots are disabled, and the cover/bar opacity
+stays fixed throughout the pulse.
 Intermission uses a steady green emitter with no rotating parts. The scoring
 rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live
 0x to 3x speed control (default 1x); 0x holds the current angle.
