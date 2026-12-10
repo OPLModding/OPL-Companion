@@ -54,14 +54,22 @@ floodlights are on. With `iceReflectionFilter` enabled, the live game ice has
 direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
-`GOAL / INTERMISSION LIGHT INTENSITY` independently adjusts the red scoring
-sirens and green intermission beacons from 0x to 3x (default 1x). Older files
-using the previous 6x built-in default are migrated to 1x; deliberate custom
-values are preserved. Goal scoring uses a constant red fire-beacon effect with
-two opposing rotating beams; intermission uses a steady green light with no
-rotating elements. The scoring rotor is updated in the late frame so arena
-animation updates do not reset its rotation. `GOAL SIREN ROTATION SPEED`
-provides a live `0×–3×` speed control, defaulting to `1×`.
+`GOAL SIREN INTENSITY` adjusts only the red scoring sirens from 0x to 3x
+(default 1x). Older files using the previous 6x built-in default are migrated
+to 1x; other saved values are clamped to the slider range. The green period
+lights always run at a fixed 3x during intermission or a warmup test, independent
+of either siren slider.
+
+The red siren uses two rounded vertical glass bars, 180 degrees apart, rotating
+with two narrow red spotlights. Their brightness is restrained so the bars
+remain distinct; the transparent outer cover has fixed opacity and no emission.
+The bars also keep the same opacity across intensity and speed adjustments.
+Intermission uses a steady green emitter with no rotating parts. The scoring
+rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live
+0x to 3x speed control (default 1x); 0x holds the current angle.
+
+In warmup, `/sirens on` and `/sirens off` test the red sirens;
+`/periodlight on` and `/periodlight off` test the fixed-strength green lights.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps
