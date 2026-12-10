@@ -4549,15 +4549,16 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     private sealed class SydneyGoalSirenUnit
     {
         private const int RuntimeLightLayer = 2;
-        private const float SirenConeRange = 5f;
-        private const float SirenEmitterRadius = 0.115f;
+        private const float SirenConeRange = 12f;
+        private const float SirenEmitterRadius = 0.145f;
+        private const float SirenBeamDownwardSlope = 0.35f;
         private const float SirenAssemblyScale = 0.84f;
         private const float PeriodAmbientRange = 12f;
         private const float RotationSpeed = 720f;
         private const float DomeGlassAlpha = 0.16f;
         private const float SirenBarAlpha = 0.82f;
-        private const float SirenBeamIntensity = 3f;
-        private const float SirenBarBrightness = 0.55f;
+        private const float SirenBeamIntensity = 18f;
+        private const float SirenBarEmission = 2f;
         private const float PeriodIntensityMultiplier = 3f;
         private const float PeriodPointIntensity = 1.8f;
         private const float PeriodDomeIntensity = 0.48f;
@@ -4630,7 +4631,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 ConfigureDomeAsGlass();
             }
 
-            _rotorMaterial = CreateGlassMaterial("Sydney Goal Siren Red Glass Bars (Runtime)");
+            _rotorMaterial = CreateSirenEmitterMaterial();
 
             _rotorRoot = new GameObject("SydneyGoalSirenRotor");
             _rotorRoot.transform.SetParent(domeRenderer.transform, false);
@@ -4658,24 +4659,27 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 // Its spot direction points radially away from the rotor centre,
                 // so the illumination sweeps with the beacon instead of pulsing
                 // from a fixed point at the middle of the dome.
-                beamObject.transform.localPosition = i == 0
-                    ? Vector3.forward * SirenEmitterRadius
-                    : Vector3.back * SirenEmitterRadius;
-                beamObject.transform.localRotation = i == 0 ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
+                Vector3 radial = i == 0 ? Vector3.forward : Vector3.back;
+                beamObject.transform.localPosition = radial * SirenEmitterRadius;
+                // The beacons sit above the boards. Level 5m cones never
+                // reached the ice; pitch both opposing beams down slightly
+                // and give them enough reach to sweep the nearby surfaces.
+                beamObject.transform.localRotation = Quaternion.LookRotation(
+                    radial + Vector3.down * SirenBeamDownwardSlope, Vector3.up);
                 beamObject.layer = RuntimeLightLayer;
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
                 beam.range = SirenConeRange;
-                beam.spotAngle = 36f;
-                beam.innerSpotAngle = 20f;
+                beam.spotAngle = 44f;
+                beam.innerSpotAngle = 28f;
                 beam.color = _sirenColor;
                 beam.intensity = 0f;
                 beam.shadows = LightShadows.None;
                 beam.renderMode = LightRenderMode.ForcePixel;
-                // Illuminate the actual arena in the rotating cone. The cone
-                // is deliberately short and narrow so this is not the old
-                // goal-wide spotlight effect.
-                beam.cullingMask = ~0;
+                // Illuminate the boards/ice on every scenery light channel,
+                // excluding the beacon's own glass and emitter meshes.
+                beam.renderingLayerMask = -1;
+                beam.cullingMask = ~(1 << RuntimeLightLayer);
                 beam.enabled = false;
                 _beamLights[i] = beam;
             }
@@ -4716,6 +4720,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _periodEmitterRenderer.receiveShadows = false;
             _periodEmitterRenderer.enabled = false;
 
+            Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
+                      (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
+                      "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
+                      ", opposing downward beams range=" + SirenConeRange + "m.");
             SetActive(false);
         }
 
@@ -4923,16 +4931,19 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _domeMaterial.DisableKeyword("_EMISSION");
             if (_rotorMaterial != null)
             {
-                float brightness = active ? SirenBarBrightness * _intensityMultiplier : 0f;
-                Color rotorColor = new Color(brightness, 0f, 0f, SirenBarAlpha);
+                float intensity = active ? _intensityMultiplier : 0f;
+                float emission = SirenBarEmission * intensity;
+                bool hasEmission = _rotorMaterial.HasProperty("_EmissionColor");
+                // Lit bars get a subdued glass tint plus actual HDR emission.
+                // The unlit fallback uses that same HDR output as base colour.
+                float tint = hasEmission ? 0.12f * intensity : emission;
+                Color rotorColor = new Color(tint, 0f, 0f, SirenBarAlpha);
                 SetColor(_rotorMaterial, "_BaseColor", rotorColor);
                 SetColor(_rotorMaterial, "_Color", rotorColor);
-                if (_rotorMaterial.HasProperty("_EmissionColor"))
+                if (hasEmission)
                 {
-                    // Unlit colour already supplies the emitter appearance.
-                    // Keep emission black to avoid adding it a second time on
-                    // shader fallbacks that expose an emission property.
-                    _rotorMaterial.SetColor("_EmissionColor", Color.black);
+                    _rotorMaterial.EnableKeyword("_EMISSION");
+                    _rotorMaterial.SetColor("_EmissionColor", new Color(emission, 0f, 0f, 1f));
                 }
             }
             if (_periodEmitterMaterial != null)
@@ -4957,6 +4968,26 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
 
             ConfigureGlassMaterial(_domeMaterial);
+        }
+
+        private static Material CreateSirenEmitterMaterial()
+        {
+            const string name = "Sydney Goal Siren Emissive Red Glass Bars (Runtime)";
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null || !shader.isSupported) return CreateGlassMaterial(name);
+
+            Material material = new Material(shader) { name = name };
+            ConfigureGlassMaterial(material);
+            material.EnableKeyword("_EMISSION");
+            if (material.HasProperty("_EmissionMap")) material.SetTexture("_EmissionMap", Texture2D.whiteTexture);
+            // The bar emission controls their glow. Strong arena lights must
+            // not create white specular hotspots that obscure the red bars.
+            if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);
+            if (material.HasProperty("_SpecularHighlights")) material.SetFloat("_SpecularHighlights", 0f);
+            if (material.HasProperty("_EnvironmentReflections")) material.SetFloat("_EnvironmentReflections", 0f);
+            material.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            return material;
         }
 
         private static Material CreateGlassMaterial(string name)
