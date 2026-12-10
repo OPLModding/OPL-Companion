@@ -11,6 +11,15 @@ servers without DomaStatsBranch and restores the previous layout when Companion
 is disabled. Row backgrounds, hover colours, stat values and sorting are left to
 Puck and installed reskins.
 
+## Chat positioning
+
+`Settings > Interface` includes `CHAT X` and `CHAT Y` directly below `CHAT SCALE`.
+They move the chat live from left to right and top to bottom (0 to 100), keep
+its scale and opacity controls, and save automatically. The position follows
+screen/UI size changes and is included in Companion settings presets. The
+controls share the `ChatHorizontal` / `ChatVertical` preferences used by
+Italiano's Extra UI Options. Disabling Companion restores the previous layout.
+
 ## Competitive skating admin panel
 
 Listed server admins can open F3 to edit skating settings when the server enables the panel. The integration label shows which server plugin supplies the live values. OPL Skating provides 35 controls and owns its startup settings in `config/OPLSkating.json`. Supported standalone PakCompetitiveSkating versions use `PakSkatingConfig.json`.

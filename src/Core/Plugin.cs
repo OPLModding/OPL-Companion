@@ -100,6 +100,7 @@ public sealed class Plugin : IPuckPlugin
 #endif
             cleanup.Push(ServerBrowserBannerStyling.Clear);
             cleanup.Push(ScoreboardStatTextLayout.Clear);
+            cleanup.Push(ChatPositionControls.Clear);
             ApplyClientPatches();
             LogPatchedMethods();
             MarkThisCopyActive();
@@ -211,6 +212,7 @@ public sealed class Plugin : IPuckPlugin
         LoadOrder.ApplyPatches(Harmony);
         ServerBrowserBannerStyling.ApplyPatches(Harmony);
         ScoreboardStatTextLayout.ApplyPatches(Harmony);
+        ChatPositionControls.ApplyPatches(Harmony);
 #if TROPHY_COMMANDS
         TrophyServer.ApplyPatches(Harmony);
 #endif

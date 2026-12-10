@@ -338,7 +338,7 @@ internal static class SettingsPresetRuntime
         bool loaded = IsExtraUiOptionsLoaded();
         foreach (ExtraUiOptionDefinition option in ExtraUiOptions)
         {
-            if (!loaded && !PlayerPrefs.HasKey(option.Key)) continue;
+            if (!loaded && !PlayerPrefs.HasKey(option.Key) && !ChatPositionControls.IsPositionPreference(option.Key)) continue;
             preset.ExtraUiOptions[option.Key] = option.Kind == KindFloat
                 ? new SettingsPresetPlayerPref
                 {
@@ -482,7 +482,7 @@ internal static class SettingsPresetRuntime
         bool loaded = IsExtraUiOptionsLoaded();
         foreach (var option in ExtraUiOptions)
         {
-            if (!loaded && !PlayerPrefs.HasKey(option.Key)) continue;
+            if (!loaded && !PlayerPrefs.HasKey(option.Key) && !ChatPositionControls.IsPositionPreference(option.Key)) continue;
             if (!preset.ExtraUiOptions.TryGetValue(option.Key, out var stored)) continue;
             try
             {
@@ -508,6 +508,7 @@ internal static class SettingsPresetRuntime
         PlayerPrefs.Save();
         TryRefreshExtraUiOptions();
         TryRefreshExtraUiSettingsControls();
+        ChatPositionControls.Refresh();
     }
 
     private static SettingsPresetValue CreateStoredValue(object rawValue, Type valueType)
