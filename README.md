@@ -73,8 +73,10 @@ The red emergency beacon has a compact emissive lamp and two rounded glass bars,
 180 degrees apart, with two narrow horizontal red spotlights rotating together.
 The lamp/bars have a subtle 88-100% glow pulse twice per revolution; the real
 spotlights remain continuously on while sweeping their surroundings. Emission
-uses TLAN's bloom when enabled. Two faint additive cones fade out over 4m to
-suggest light in the air without dominating the lamp. White specular hotspots
+uses TLAN's bloom when enabled. Two faint additive beams use a soft radial and
+distance fade over 4m, with camera-facing haze instead of solid cone shells.
+The actual spotlights have a broad soft edge around a narrow core so their
+surface illumination sweeps gradually. White specular hotspots
 are disabled, and the cover/bar opacity stays fixed throughout the pulse.
 Intermission uses a steady green emitter with no rotating parts. The scoring
 rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live

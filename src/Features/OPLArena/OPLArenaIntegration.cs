@@ -4688,8 +4688,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
                 beam.range = SirenConeRange;
-                beam.spotAngle = 22f;
-                beam.innerSpotAngle = 12f;
+                // Keep a narrow core with a generous penumbra so surfaces
+                // brighten and fade gradually as the pair sweeps past.
+                beam.spotAngle = 26f;
+                beam.innerSpotAngle = 6f;
                 beam.color = _sirenColor;
                 beam.intensity = 0f;
                 beam.shadows = LightShadows.None;
@@ -4742,7 +4744,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
                       (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
                       "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
-                      ", two horizontal visible cones and opposing spotlights, light range=" + SirenConeRange + "m.");
+                      ", two horizontal feathered beams and opposing soft-edged spotlights, light range=" + SirenConeRange + "m.");
             SetActive(false);
         }
 
