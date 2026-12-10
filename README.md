@@ -55,9 +55,11 @@ direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
 `GOAL / INTERMISSION LIGHT INTENSITY` independently adjusts the red scoring
-sirens and green intermission beacons from 0x to 10x (default 1x). Older files
+sirens and green intermission beacons from 0x to 3x (default 1x). Older files
 using the previous 6x built-in default are migrated to 1x; deliberate custom
-values are preserved. The scoring rotor is updated in the late frame so arena
+values are preserved. Goal scoring uses a constant red fire-beacon effect with
+two opposing rotating beams; intermission uses a steady green light with no
+rotating elements. The scoring rotor is updated in the late frame so arena
 animation updates do not reset its rotation.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
