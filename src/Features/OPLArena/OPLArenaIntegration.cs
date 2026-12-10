@@ -648,7 +648,7 @@ internal static class TlanSydneyAdapter
         };
         Label title = new Label("GOAL SIREN ROTATION SPEED");
         title.style.fontSize = 16f;
-        Label description = new Label("Adjusts the speed of the two opposing red siren beams");
+        Label description = new Label("Adjusts the two opposing red beams; 1x = 270 degrees/second");
         description.style.fontSize = 12f;
         description.style.color = new StyleColor(new Color(0.62f, 0.62f, 0.62f, 1f));
         textColumn.Add(title);
@@ -4079,6 +4079,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     private const float PhasePollInterval = 0.1f;
     private static SydneyGoalSirenController _activeController;
     private readonly List<SydneyGoalSirenUnit> _units = new List<SydneyGoalSirenUnit>();
+    private readonly SydneySirenCameraState _sirenCamera = new SydneySirenCameraState();
     private bool _subscribed;
     private bool _gameStateSubscribed;
     private bool _chatSubscribed;
@@ -4208,18 +4209,22 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     {
         if (!TlanSydneyAdapter.IsOplArenaEnabled())
         {
+            _sirenCamera.Restore();
             return;
         }
 
         // TLAN's arena animation/update path can write child transforms after
         // Update. Apply the rotating beacon transforms late so the scoring
         // siren remains visibly rotating instead of being reset each frame.
+        bool active = false;
+        for (int i = 0; i < _units.Count; i++) active |= _units[i].NeedsTick;
+        Camera camera = _sirenCamera.Prepare(active);
         float deltaTime = Time.unscaledDeltaTime;
         for (int i = 0; i < _units.Count; i++)
         {
             if (_units[i].NeedsTick)
             {
-                _units[i].Tick(deltaTime);
+                _units[i].Tick(deltaTime, camera);
             }
         }
     }
@@ -4544,6 +4549,11 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         return Mathf.Max(1f, farthest.magnitude * 1.25f);
     }
 
+    private void OnDisable()
+    {
+        _sirenCamera.Restore();
+    }
+
     private void OnDestroy()
     {
         Release();
@@ -4551,6 +4561,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
     private void Release()
     {
+        _sirenCamera.Restore();
         if (_subscribed)
         {
             EventManager.Unsubscribe<GoalScored>(OnGoalScored);
@@ -4585,12 +4596,12 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private const float SirenEmitterRadius = 0.145f;
         private const float SirenAssemblyScale = 0.84f;
         private const float PeriodAmbientRange = 12f;
-        private const float RotationSpeed = 720f;
+        private const float RotationSpeed = 270f;
         private const float DomeGlassAlpha = 0.16f;
         private const float SirenBarAlpha = 0.82f;
         private const float SirenBeamIntensity = 18f;
         private const float SirenBarEmission = 2f;
-        private const float SirenGlowPulseDepth = 0.06f;
+        private const float SirenGlowPulseDepth = 0.2f;
         private const float PeriodIntensityMultiplier = 3f;
         private const float PeriodPointIntensity = 1.8f;
         private const float PeriodDomeIntensity = 0.48f;
@@ -4599,6 +4610,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly int _side;
         private float _intensityMultiplier;
         private readonly Material _domeMaterial;
+        private readonly Material _sirenHousingMaterial;
         private readonly Material _rotorMaterial;
         private readonly Material _periodEmitterMaterial;
         private readonly GameObject _rotorRoot;
@@ -4609,7 +4621,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly SydneySirenBeamVisual _beamVisual;
         private readonly Light _periodLight;
         private readonly Renderer _periodEmitterRenderer;
-        private readonly Color _sirenColor = new Color(1f, 0f, 0f, 1f);
+        private readonly Color _sirenColor = new Color(1f, 42f / 255f, 26f / 255f, 1f);
         private readonly Color _periodColor = new Color(0.02f, 1f, 0.04f, 1f);
         private float _angle;
         private float _rotationSpeedMultiplier;
@@ -4619,6 +4631,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly bool _sourceDomeWasEnabled;
         private readonly int _sourceDomeLayer;
         private readonly Material[] _sourceDomeMaterials;
+        private readonly UnityEngine.Rendering.ShadowCastingMode _sourceShadowCastingMode;
+        private readonly bool _sourceReceiveShadows;
 
         public int Side => _side;
         public bool NeedsTick => _manualActive || _goalActive;
@@ -4629,12 +4643,15 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _sourceDomeWasEnabled = domeRenderer.enabled;
             _sourceDomeLayer = domeRenderer.gameObject.layer;
             _sourceDomeMaterials = domeRenderer.sharedMaterials;
+            _sourceShadowCastingMode = domeRenderer.shadowCastingMode;
+            _sourceReceiveShadows = domeRenderer.receiveShadows;
             _side = side;
             _intensityMultiplier = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             _rotationSpeedMultiplier = Mathf.Clamp(rotationSpeedMultiplier, 0f, 3f);
             Material domeGlassMaterial = CreateGlassMaterial("Sydney Goal Dome Glass (Runtime)");
-            // Draw the clear cover after the inner bars. Its tint and opacity
-            // stay fixed when the intensity changes; it never emits light.
+            // Draw the translucent cover after the inner bars. Red scoring
+            // uses a faint emissive overlay; the green period material remains
+            // independent and opacity stays fixed throughout rotation.
             if (domeGlassMaterial != null) domeGlassMaterial.renderQueue = 3010;
             MeshFilter sourceMeshFilter = domeRenderer.GetComponent<MeshFilter>();
             if (domeGlassMaterial != null && sourceMeshFilter != null && sourceMeshFilter.sharedMesh != null)
@@ -4665,6 +4682,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 ConfigureDomeAsGlass();
             }
 
+            _domeRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _domeRenderer.receiveShadows = false;
+            _sirenHousingMaterial = CreateSirenEmitterMaterial("Sydney Red Beacon Housing (Runtime)");
+            if (_sirenHousingMaterial != null) _sirenHousingMaterial.renderQueue = 3010;
             _rotorMaterial = CreateSirenEmitterMaterial();
 
             _rotorRoot = new GameObject("SydneyGoalSirenRotor");
@@ -4720,10 +4741,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
                 beam.range = lightRange;
-                // Keep a narrow core with a generous penumbra so surfaces
-                // brighten and fade gradually as the pair sweeps past.
-                beam.spotAngle = 26f;
-                beam.innerSpotAngle = 6f;
+                // A lens-like core with a broad soft edge sweeps walls, props
+                // and the ground, including below the horizontal beam axis.
+                beam.spotAngle = 40f;
+                beam.innerSpotAngle = 24f;
                 beam.color = _sirenColor;
                 beam.intensity = 0f;
                 beam.shadows = LightShadows.None;
@@ -4776,7 +4797,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
                       (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
                       "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
-                      ", two horizontal feathered beams and opposing soft-edged spotlights, arena lighting envelope=" + lightRange.ToString("0.#") + "m.");
+                      ", two feathered additive cone meshes, red-orange 40/24-degree spotlights, 270 degrees/s at 1x, arena lighting envelope=" + lightRange.ToString("0.#") + "m.");
             SetActive(false);
         }
 
@@ -4862,7 +4883,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
         }
 
-        public void Tick(float deltaTime)
+        public void Tick(float deltaTime, Camera camera)
         {
             if (!_manualActive && !_goalActive)
             {
@@ -4870,7 +4891,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
 
             AdvanceRotation(deltaTime);
-            UpdateSirenGlow(true);
+            UpdateSirenGlow(true, camera);
+            _beamVisual.UpdateView(camera);
         }
 
         private void AdvanceRotation(float deltaTime)
@@ -4886,9 +4908,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             {
                 _sirenLampRenderer.sharedMaterial = _rotorMaterial;
             }
-            if (_domeRenderer != null && _domeRenderer.sharedMaterial != _domeMaterial)
+            Material housing = (_manualActive || _goalActive) && _sirenHousingMaterial != null ? _sirenHousingMaterial : _domeMaterial;
+            if (_domeRenderer != null && _domeRenderer.sharedMaterial != housing)
             {
-                _domeRenderer.sharedMaterial = _domeMaterial;
+                _domeRenderer.sharedMaterial = housing;
             }
             if (_sourceDomeRenderer != null && _sourceDomeRenderer != _domeRenderer && _sourceDomeRenderer.enabled)
             {
@@ -4940,15 +4963,19 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 _sourceDomeRenderer.sharedMaterials = _sourceDomeMaterials;
                 _sourceDomeRenderer.gameObject.layer = _sourceDomeLayer;
                 _sourceDomeRenderer.enabled = _sourceDomeWasEnabled;
+                _sourceDomeRenderer.shadowCastingMode = _sourceShadowCastingMode;
+                _sourceDomeRenderer.receiveShadows = _sourceReceiveShadows;
             }
             if (_domeMaterial != null) UnityEngine.Object.Destroy(_domeMaterial);
+            if (_sirenHousingMaterial != null) UnityEngine.Object.Destroy(_sirenHousingMaterial);
         }
 
         private void SetActive(bool active)
         {
-            if (_domeRenderer != null && _domeRenderer.sharedMaterial != _domeMaterial)
+            Material housing = active && _sirenHousingMaterial != null ? _sirenHousingMaterial : _domeMaterial;
+            if (_domeRenderer != null && _domeRenderer.sharedMaterial != housing)
             {
-                _domeRenderer.sharedMaterial = _domeMaterial;
+                _domeRenderer.sharedMaterial = housing;
             }
             if (_sourceDomeRenderer != null && _sourceDomeRenderer != _domeRenderer)
             {
@@ -4983,14 +5010,14 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 : (periodActive
                     ? new Color(0.015f, 0.40f, 0.025f, DomeGlassAlpha)
                     : new Color(0.22f, 0.25f, 0.28f, DomeGlassAlpha));
-            SetColor(_domeMaterial, "_BaseColor", domeColor);
-            SetColor(_domeMaterial, "_Color", domeColor);
+            SetColor(housing, "_BaseColor", domeColor);
+            SetColor(housing, "_Color", domeColor);
 
-            if (_domeMaterial.HasProperty("_EmissionColor"))
+            if (housing.HasProperty("_EmissionColor"))
             {
-                _domeMaterial.SetColor("_EmissionColor", Color.black);
+                housing.SetColor("_EmissionColor", Color.black);
             }
-            _domeMaterial.DisableKeyword("_EMISSION");
+            housing.DisableKeyword("_EMISSION");
             UpdateSirenGlow(active);
             if (_periodEmitterMaterial != null)
             {
@@ -5006,27 +5033,56 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
         }
 
-        private void UpdateSirenGlow(bool active)
+        private void UpdateSirenGlow(bool active, Camera camera = null)
         {
-            // A small swell twice per revolution complements the two rotating
-            // lights. Keep both real spotlights continuously lit and the glass
-            // opacity constant; only the red emission/haze gently varies.
+            // A cosine swell twice per revolution peaks as either opposing
+            // spotlight faces the camera. Keep real illumination steady and
+            // the glass alpha constant; brightness alone follows the rotor.
+            float phase = Mathf.Cos(_angle * Mathf.Deg2Rad * 2f);
+            if (camera != null)
+            {
+                Vector3 view = camera.transform.position - _rotorRoot.transform.position;
+                view.y = 0f;
+                if (view.sqrMagnitude > 0.0001f)
+                {
+                    float facing = Vector3.Dot(_beamLights[0].transform.forward, view.normalized);
+                    phase = 2f * facing * facing - 1f;
+                }
+            }
             float pulse = 1f - SirenGlowPulseDepth +
-                          SirenGlowPulseDepth * Mathf.Cos(_angle * Mathf.Deg2Rad * 2f);
+                          SirenGlowPulseDepth * phase;
             float intensity = active ? _intensityMultiplier : 0f;
             _beamVisual.UpdateGlow(intensity, pulse);
+            // Hold the cover below the bulb's glow, including at 10x. Its
+            // faint hot spot follows the beam passing behind the glass.
+            if (_sirenHousingMaterial != null)
+            {
+                float housingGlow = Mathf.Sqrt(intensity) * Mathf.Lerp(0.08f, 0.8f, (phase + 1f) * 0.5f);
+                if (_sirenHousingMaterial.HasProperty("_EmissionColor"))
+                {
+                    _sirenHousingMaterial.EnableKeyword("_EMISSION");
+                    _sirenHousingMaterial.SetColor("_EmissionColor", _sirenColor * housingGlow);
+                }
+                else
+                {
+                    Color housingTint = _sirenColor * (0.32f + housingGlow * 0.25f);
+                    housingTint.a = DomeGlassAlpha;
+                    SetColor(_sirenHousingMaterial, "_BaseColor", housingTint);
+                    SetColor(_sirenHousingMaterial, "_Color", housingTint);
+                }
+            }
             if (_rotorMaterial == null) return;
 
-            float emission = SirenBarEmission * intensity * pulse;
+            float emission = SirenBarEmission * Mathf.Sqrt(intensity) * pulse;
             bool hasEmission = _rotorMaterial.HasProperty("_EmissionColor");
             float tint = hasEmission ? 0.12f * intensity : emission;
-            Color rotorColor = new Color(tint, 0f, 0f, SirenBarAlpha);
+            Color rotorColor = new Color(_sirenColor.r * tint, _sirenColor.g * tint, _sirenColor.b * tint, SirenBarAlpha);
             SetColor(_rotorMaterial, "_BaseColor", rotorColor);
             SetColor(_rotorMaterial, "_Color", rotorColor);
             if (hasEmission)
             {
                 _rotorMaterial.EnableKeyword("_EMISSION");
-                _rotorMaterial.SetColor("_EmissionColor", new Color(emission, 0f, 0f, 1f));
+                _rotorMaterial.SetColor("_EmissionColor", _sirenColor * emission);
             }
         }
 
@@ -5040,9 +5096,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             ConfigureGlassMaterial(_domeMaterial);
         }
 
-        private static Material CreateSirenEmitterMaterial()
+        private static Material CreateSirenEmitterMaterial(string name = "Sydney Goal Siren Emissive Red Glass Bars (Runtime)")
         {
-            const string name = "Sydney Goal Siren Emissive Red Glass Bars (Runtime)";
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null || !shader.isSupported) return CreateGlassMaterial(name);
 

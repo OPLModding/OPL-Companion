@@ -69,23 +69,34 @@ to 1x; other saved values are clamped to the slider range. The green period
 lights always run at a fixed 3x during intermission or a warmup test, independent
 of either siren slider.
 
-The red emergency beacon has a compact emissive lamp and two rounded glass bars,
-180 degrees apart, with two narrow horizontal red spotlights rotating together.
-The lamp/bars have a subtle 88-100% glow pulse twice per revolution; the real
-spotlights remain continuously on while sweeping their surroundings. Emission
-uses TLAN's bloom when enabled. Two faint additive beams use soft radial edges
-and distance attenuation, with camera-facing haze instead of solid cone shells.
-Their envelope covers the stadium/stands (excluding harbour/sky scenery); haze
-fades with physical distance, so higher intensity reveals more of the distant tail.
-The actual spotlights have a broad soft edge around a narrow core so their
-surface illumination sweeps gradually with Unity's distance attenuation and
-no added shadows. Both spotlights share the arena-sized envelope, removing the
-previous 12m light limit and 4m haze limit. The visible haze itself is only a
-visual effect. White specular hotspots are disabled, and the cover/bar opacity
-stays fixed throughout the pulse.
-Intermission uses a steady green emitter with no rotating parts. The scoring
-rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live
-0x to 3x speed control (default 1x); 0x holds the current angle.
+The red emergency beacon has a compact emissive bulb and two rounded glass bars
+inside the translucent housing. Two opposing horizontal red-orange (`#FF2A1A`)
+spotlights sweep the surroundings, with 40-degree outer and 24-degree inner
+cones. The lights stay continuously on; bulb/bar emission pulses from 60-100%
+twice per revolution, peaking as either beam faces the camera. The housing has
+a separate faint emission pulse while its glass opacity stays fixed. Bulb and
+housing emission rise more gently than surface illumination at high intensity
+to retain the small lamp's shape.
+
+Each spotlight has an additive cone mesh made from four faint feathered layers.
+Their silhouettes fade with viewing angle and their brightness falls with
+distance. The cones use the URP shaders included in the game, with no custom
+shader bundle. Their reach covers the stadium/stands, excluding harbour/sky
+scenery; higher intensity reveals more of the distant tail. These meshes only
+suggest haze: actual surface illumination comes from the two spotlights, with
+Unity's distance attenuation and no added shadows. Glass, bars and haze do not
+cast shadows or block the lights. White specular hotspots are disabled.
+
+Emission uses TLAN's existing bloom profile. While red beacons are active,
+Companion enables HDR and post processing on the main camera if necessary,
+then restores the previous camera settings. Bloom intensity and the arena's
+other lights retain their TLAN settings. TLAN currently sets the URP additional
+light limit to eight per object; the sirens add two lights per goal end.
+
+Intermission uses the independent steady green emitter at 3x with no rotation.
+The scoring rotor updates in the late frame. `GOAL SIREN ROTATION SPEED`
+provides a live 0x to 3x speed control (default 1x = 270 degrees/second);
+0x holds the current angle. Existing saved slider values are retained.
 
 In warmup, `/sirens on` and `/sirens off` test the red sirens;
 `/periodlight on` and `/periodlight off` test the fixed-strength green lights.

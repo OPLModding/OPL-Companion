@@ -6,33 +6,38 @@ using Object = UnityEngine.Object;
 
 namespace OPLServerBanners.OPLArena;
 
-// Camera-facing, feathered haze suggests light in the air without a hard cone
-// surface. The two real spotlights handle illumination of the surroundings.
+// One feathered cone mesh per real spotlight. Nested, low-opacity layers fill
+// its cross section; view-dependent fading hides their silhouette. The native
+// spotlights illuminate surfaces, independently of this cheap haze substitute.
 internal sealed class SydneySirenBeamVisual
 {
     private const float HazeHalfDistance = 8f;
-    private const float BeamOpacity = 0.065f;
-    private readonly LineRenderer[] _renderers;
+    private const float BeamOpacity = 0.055f;
+    private readonly MeshRenderer[] _renderers;
+    private readonly Mesh[] _meshes;
+    private readonly Vector3[] _vertices;
+    private readonly Vector3[] _normals;
+    private readonly float[] _weights;
+    private readonly Vector2[] _uv;
     private readonly Material _material;
     private readonly Texture2D _fade;
 
     internal SydneySirenBeamVisual(Light[] lights, int layer)
     {
-        _renderers = new LineRenderer[lights.Length];
+        _renderers = new MeshRenderer[lights.Length];
+        _meshes = new Mesh[lights.Length];
         Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Transparent");
-        if (shader == null)
+        if (shader == null || lights.Length == 0)
         {
-            Debug.LogWarning("[SydneyTLANArena] No transparent beam shader is available for the red siren haze.");
+            Debug.LogWarning("[SydneyTLANArena] No transparent shader is available for the red siren cones.");
             return;
         }
 
-        // Match the arena-sized spotlight envelope. Distance fading is defined
-        // in metres, so brightness changes visible reach without moving a cap.
         float length = Mathf.Max(1f, lights[0].range);
         _fade = CreateFade(length);
         _material = new Material(shader)
         {
-            name = "Sydney Siren Soft Red Haze (Runtime)",
+            name = "Sydney Siren Additive Red Cones (Runtime)",
             renderQueue = 2990,
             globalIlluminationFlags = MaterialGlobalIlluminationFlags.None
         };
@@ -40,14 +45,11 @@ internal sealed class SydneySirenBeamVisual
         SetFloat("_Blend", 2f);
         SetFloat("_AlphaClip", 0f);
         SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        // Faint additive haze adds red light without darkening the background.
         SetFloat("_DstBlend", (float)BlendMode.One);
         SetFloat("_SrcBlendAlpha", (float)BlendMode.Zero);
         SetFloat("_DstBlendAlpha", (float)BlendMode.One);
         SetFloat("_ZWrite", 0f);
         SetFloat("_ZTest", (float)CompareFunction.LessEqual);
-        // Both beams use the same two-sided material. Their feathered cross
-        // section is symmetric when a camera crosses the rotating beam axis.
         SetFloat("_Cull", (float)CullMode.Off);
         _material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
         _material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
@@ -56,32 +58,68 @@ internal sealed class SydneySirenBeamVisual
         _material.SetOverrideTag("RenderType", "Transparent");
         if (_material.HasProperty("_BaseMap")) _material.SetTexture("_BaseMap", _fade);
         if (_material.HasProperty("_MainTex")) _material.SetTexture("_MainTex", _fade);
+
+        const int segments = 32;
+        const int rings = 24;
+        const int layers = 4;
+        _vertices = new Vector3[segments * rings * layers];
+        _normals = new Vector3[_vertices.Length];
+        _weights = new float[_vertices.Length];
+        _uv = new Vector2[_vertices.Length];
+        int[] triangles = new int[layers * (rings - 1) * segments * 6];
+        float slope = Mathf.Tan(lights[0].spotAngle * 0.5f * Mathf.Deg2Rad);
+        int triangle = 0;
+        for (int shell = 0; shell < layers; shell++)
+        {
+            float fraction = (shell + 1f) / layers;
+            float shellSlope = slope * fraction;
+            for (int ring = 0; ring < rings; ring++)
+            {
+                // More rings near the source keep the feathering smooth where
+                // the beam is visible, while retaining the full arena reach.
+                float along = ring / (float)(rings - 1);
+                float distance = length * along * along;
+                float radius = 0.02f + shellSlope * distance;
+                for (int segment = 0; segment < segments; segment++)
+                {
+                    float angle = segment * (2f * Mathf.PI / segments);
+                    Vector3 radial = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+                    int index = (shell * rings + ring) * segments + segment;
+                    _vertices[index] = radial * radius + Vector3.forward * distance;
+                    _normals[index] = new Vector3(radial.x, radial.y, -shellSlope).normalized;
+                    _weights[index] = (1f - fraction * 0.8f) / layers;
+                    _uv[index] = new Vector2(distance / length, 0.25f);
+                    if (ring == rings - 1) continue;
+                    int next = (shell * rings + ring) * segments + (segment + 1) % segments;
+                    triangles[triangle++] = index;
+                    triangles[triangle++] = next;
+                    triangles[triangle++] = index + segments;
+                    triangles[triangle++] = next;
+                    triangles[triangle++] = next + segments;
+                    triangles[triangle++] = index + segments;
+                }
+            }
+        }
+
         for (int i = 0; i < lights.Length; i++)
         {
-            GameObject beam = new GameObject("SydneyGoalSirenSoftBeam_" + i) { layer = layer };
-            // Each visual shares its spotlight's origin/direction and inherits
-            // the common rotor's rotation, including a paused speed slider.
+            GameObject beam = new GameObject("SydneyGoalSirenSoftCone_" + i) { layer = layer };
             beam.transform.SetParent(lights[i].transform, false);
             Vector3 scale = lights[i].transform.lossyScale;
             beam.transform.localScale = new Vector3(
                 1f / Mathf.Max(0.001f, Mathf.Abs(scale.x)),
                 1f / Mathf.Max(0.001f, Mathf.Abs(scale.y)),
                 1f / Mathf.Max(0.001f, Mathf.Abs(scale.z)));
-            LineRenderer renderer = beam.AddComponent<LineRenderer>();
+            Mesh mesh = new Mesh { name = "Sydney Beacon Feathered Cone (Runtime)" };
+            mesh.MarkDynamic();
+            mesh.vertices = _vertices;
+            mesh.uv = _uv;
+            mesh.triangles = triangles;
+            mesh.RecalculateBounds();
+            _meshes[i] = mesh;
+            beam.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer renderer = beam.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = _material;
-            renderer.useWorldSpace = false;
-            renderer.alignment = LineAlignment.View;
-            renderer.textureMode = LineTextureMode.Stretch;
-            renderer.generateLightingData = false;
-            renderer.numCapVertices = 0;
-            renderer.numCornerVertices = 0;
-            renderer.startColor = Color.white;
-            renderer.endColor = Color.white;
-            renderer.startWidth = 0.05f;
-            renderer.endWidth = 2f * Mathf.Tan(lights[i].spotAngle * 0.5f * Mathf.Deg2Rad) * length;
-            renderer.positionCount = 2;
-            renderer.SetPosition(0, Vector3.zero);
-            renderer.SetPosition(1, Vector3.forward * length);
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
             renderer.lightProbeUsage = LightProbeUsage.Off;
@@ -94,28 +132,47 @@ internal sealed class SydneySirenBeamVisual
 
     internal void SetActive(bool active, float multiplier)
     {
-        float intensity = Mathf.Clamp(multiplier, 0f, SydneyAdapterConfig.MaxSirenIntensity);
-        UpdateGlow(active ? intensity : 0f, 1f);
-        foreach (LineRenderer renderer in _renderers)
+        UpdateGlow(active ? multiplier : 0f, 1f);
+        foreach (MeshRenderer renderer in _renderers)
         {
-            if (renderer != null) renderer.enabled = active && intensity > 0f;
+            if (renderer != null) renderer.enabled = active;
+        }
+    }
+
+    internal void UpdateView(Camera camera)
+    {
+        if (camera == null || _vertices == null) return;
+        for (int i = 0; i < _renderers.Length; i++)
+        {
+            if (_renderers[i] == null || !_renderers[i].enabled) continue;
+            Vector3 eye = _renderers[i].transform.InverseTransformPoint(camera.transform.position);
+            for (int vertex = 0; vertex < _vertices.Length; vertex++)
+            {
+                Vector3 view = (eye - _vertices[vertex]).normalized;
+                float facing = Mathf.Abs(Vector3.Dot(view, _normals[vertex]));
+                // Tangent faces disappear. The remaining layers overlap softly
+                // instead of exposing a hard outline or a flat billboard.
+                // Map alpha to the centres of the two texture rows; values
+                // below V=.25 would otherwise clamp to the transparent row.
+                _uv[vertex].y = 0.25f + 0.5f * _weights[vertex] * facing * facing;
+            }
+            _meshes[i].uv = _uv;
         }
     }
 
     internal void UpdateGlow(float multiplier, float pulse)
     {
-        float intensity = Mathf.Clamp(multiplier, 0f, SydneyAdapterConfig.MaxSirenIntensity) * Mathf.Clamp(pulse, 0.88f, 1f);
-        Color colour = new Color(1.2f * intensity, 0f, 0f, BeamOpacity);
-        if (_material != null)
-        {
-            if (_material.HasProperty("_BaseColor")) _material.SetColor("_BaseColor", colour);
-            if (_material.HasProperty("_Color")) _material.SetColor("_Color", colour);
-        }
+        float intensity = Mathf.Clamp(multiplier, 0f, SydneyAdapterConfig.MaxSirenIntensity) *
+            Mathf.Lerp(0.9f, 1f, Mathf.InverseLerp(0.6f, 1f, pulse));
+        Color colour = new Color(1.2f * intensity, 0.164706f * intensity, 0.101961f * intensity, BeamOpacity);
+        if (_material == null) return;
+        if (_material.HasProperty("_BaseColor")) _material.SetColor("_BaseColor", colour);
+        if (_material.HasProperty("_Color")) _material.SetColor("_Color", colour);
     }
 
     internal void MaintainMaterials()
     {
-        foreach (LineRenderer renderer in _renderers)
+        foreach (MeshRenderer renderer in _renderers)
         {
             if (renderer != null && renderer.sharedMaterial != _material) renderer.sharedMaterial = _material;
         }
@@ -123,9 +180,10 @@ internal sealed class SydneySirenBeamVisual
 
     internal void Dispose()
     {
-        foreach (LineRenderer renderer in _renderers)
+        for (int i = 0; i < _renderers.Length; i++)
         {
-            if (renderer != null) Object.Destroy(renderer.gameObject);
+            if (_renderers[i] != null) Object.Destroy(_renderers[i].gameObject);
+            if (_meshes[i] != null) Object.Destroy(_meshes[i]);
         }
         if (_material != null) Object.Destroy(_material);
         if (_fade != null) Object.Destroy(_fade);
@@ -139,40 +197,28 @@ internal sealed class SydneySirenBeamVisual
     private static Texture2D CreateFade(float length)
     {
         const int width = 1024;
-        const int height = 64;
-        Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true)
+        // U contains distance falloff; V encodes per-vertex view feathering.
+        // Half precision retains the faint tail when intensity is increased.
+        Texture2D texture = new Texture2D(width, 2, TextureFormat.RGBAHalf, false, true)
         {
-            name = "Sydney Siren Radial and Distance Fade (Runtime)",
+            name = "Sydney Siren Cone Distance Fade (Runtime)",
             wrapMode = TextureWrapMode.Clamp,
             filterMode = FilterMode.Bilinear
         };
-        Color[] pixels = new Color[width * height];
-        for (int y = 0; y < height; y++)
+        Color[] pixels = new Color[width * 2];
+        for (int x = 0; x < width; x++)
         {
-            float across = Mathf.Abs(y / (float)(height - 1) * 2f - 1f);
-            // A soft core and fully transparent edges remove the outline of
-            // the beam geometry. No moving texture/noise is needed for this.
-            float radial = Mathf.Exp(-4f * across * across) *
-                           (1f - Mathf.SmoothStep(0f, 1f, (across - 0.4f) / 0.6f));
-            for (int x = 0; x < width; x++)
-            {
-                // LineRenderer stretches U along the beam and V across it.
-                float along = x / (float)(width - 1);
-                float metres = along * length;
-                float ratio = metres / HazeHalfDistance;
-                // A softened inverse-square falloff has no nearby endpoint.
-                // Multiplying brightness in UpdateGlow naturally reveals more
-                // of the distant tail at higher settings. The final fade lies
-                // outside the authored arena and prevents a terminal edge.
-                float attenuation = 1f / (1f + ratio * ratio);
-                float sourceFade = Mathf.SmoothStep(0f, 1f, metres / 0.15f);
-                float envelopeFade = Mathf.SmoothStep(0f, 1f, (1f - along) / 0.2f);
-                pixels[y * width + x] = new Color(1f, 1f, 1f, radial * sourceFade * attenuation * envelopeFade);
-            }
+            float along = x / (float)(width - 1);
+            float metres = along * length;
+            float ratio = metres / HazeHalfDistance;
+            float attenuation = 1f / (1f + ratio * ratio);
+            float sourceFade = Mathf.SmoothStep(0f, 1f, metres / 0.15f);
+            float endFade = Mathf.SmoothStep(0f, 1f, (1f - along) / 0.2f);
+            pixels[x] = new Color(1f, 1f, 1f, 0f);
+            pixels[width + x] = new Color(1f, 1f, 1f, attenuation * sourceFade * endFade);
         }
         texture.SetPixels(pixels);
         texture.Apply(false, true);
         return texture;
     }
-
 }
