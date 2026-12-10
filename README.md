@@ -45,6 +45,12 @@ floodlights are on. With `iceReflectionFilter` enabled, the live game ice has
 direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
+`GOAL / INTERMISSION LIGHT INTENSITY` independently adjusts the red scoring
+sirens and green intermission beacons from 0x to 10x (default 1x). Older files
+using the previous 6x built-in default are migrated to 1x; deliberate custom
+values are preserved. The scoring rotor is updated in the late frame so arena
+animation updates do not reset its rotation.
+
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps
 TLAN's night shadow key from overriding the daytime sun. The saved TLAN settings
