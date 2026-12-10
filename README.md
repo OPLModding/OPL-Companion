@@ -69,13 +69,13 @@ to 1x; other saved values are clamped to the slider range. The green period
 lights always run at a fixed 3x during intermission or a warmup test, independent
 of either siren slider.
 
-The red siren uses two emissive rounded vertical glass bars, 180 degrees apart,
-with two horizontal red spotlights and two visible tapered red cones rotating
-together. The transparent cones fade out over 5m and remain visible independently
-of the renderer's real-light budget. The bars use an emissive material with white
-specular hotspots disabled; the transparent outer cover has fixed opacity and
-no emission.
-The bars also keep the same opacity across intensity and speed adjustments.
+The red emergency beacon has a compact emissive lamp and two rounded glass bars,
+180 degrees apart, with two narrow horizontal red spotlights rotating together.
+The lamp/bars have a subtle 88-100% glow pulse twice per revolution; the real
+spotlights remain continuously on while sweeping their surroundings. Emission
+uses TLAN's bloom when enabled. Two faint additive cones fade out over 4m to
+suggest light in the air without dominating the lamp. White specular hotspots
+are disabled, and the cover/bar opacity stays fixed throughout the pulse.
 Intermission uses a steady green emitter with no rotating parts. The scoring
 rotor updates in the late frame. `GOAL SIREN ROTATION SPEED` provides a live
 0x to 3x speed control (default 1x); 0x holds the current angle.

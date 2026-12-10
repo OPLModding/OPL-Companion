@@ -4558,6 +4558,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private const float SirenBarAlpha = 0.82f;
         private const float SirenBeamIntensity = 18f;
         private const float SirenBarEmission = 2f;
+        private const float SirenGlowPulseDepth = 0.06f;
         private const float PeriodIntensityMultiplier = 3f;
         private const float PeriodPointIntensity = 1.8f;
         private const float PeriodDomeIntensity = 0.48f;
@@ -4571,6 +4572,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly GameObject _rotorRoot;
         private readonly GameObject _glassDomeObject;
         private readonly Renderer[] _blades;
+        private readonly Renderer _sirenLampRenderer;
         private readonly Light[] _beamLights;
         private readonly SydneySirenBeamVisual _beamVisual;
         private readonly Light _periodLight;
@@ -4639,6 +4641,26 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _rotorRoot.transform.localScale = Vector3.one * SirenAssemblyScale;
             _rotorRoot.layer = RuntimeLightLayer;
 
+            // A compact glowing lamp anchors the beacon inside its clear cover.
+            // It shares the bars' emissive material and gentle pulse, while the
+            // two spotlights supply all of the surrounding red illumination.
+            GameObject sirenLamp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sirenLamp.name = "SydneyGoalSirenEmissiveLamp";
+            sirenLamp.transform.SetParent(_rotorRoot.transform, false);
+            sirenLamp.transform.localScale = Vector3.one * 0.12f;
+            sirenLamp.layer = RuntimeLightLayer;
+            Collider sirenLampCollider = sirenLamp.GetComponent<Collider>();
+            if (sirenLampCollider != null)
+            {
+                sirenLampCollider.enabled = false;
+                UnityEngine.Object.Destroy(sirenLampCollider);
+            }
+            _sirenLampRenderer = sirenLamp.GetComponent<MeshRenderer>();
+            _sirenLampRenderer.sharedMaterial = _rotorMaterial;
+            _sirenLampRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _sirenLampRenderer.receiveShadows = false;
+            _sirenLampRenderer.enabled = false;
+
             _blades = new Renderer[2];
             _beamLights = new Light[2];
             for (int i = 0; i < 2; i++)
@@ -4666,8 +4688,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 Light beam = beamObject.AddComponent<Light>();
                 beam.type = LightType.Spot;
                 beam.range = SirenConeRange;
-                beam.spotAngle = 32f;
-                beam.innerSpotAngle = 18f;
+                beam.spotAngle = 22f;
+                beam.innerSpotAngle = 12f;
                 beam.color = _sirenColor;
                 beam.intensity = 0f;
                 beam.shadows = LightShadows.None;
@@ -4814,6 +4836,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
 
             AdvanceRotation(deltaTime);
+            UpdateSirenGlow(true);
         }
 
         private void AdvanceRotation(float deltaTime)
@@ -4825,6 +4848,10 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         public void MaintainMaterialBindings()
         {
             _beamVisual.MaintainMaterials();
+            if (_sirenLampRenderer != null && _sirenLampRenderer.sharedMaterial != _rotorMaterial)
+            {
+                _sirenLampRenderer.sharedMaterial = _rotorMaterial;
+            }
             if (_domeRenderer != null && _domeRenderer.sharedMaterial != _domeMaterial)
             {
                 _domeRenderer.sharedMaterial = _domeMaterial;
@@ -4904,6 +4931,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 _beamLights[i].enabled = active && _intensityMultiplier > 0f;
                 _beamLights[i].intensity = active ? SirenBeamIntensity * _intensityMultiplier : 0f;
             }
+            _sirenLampRenderer.enabled = active;
             _beamVisual.SetActive(active, _intensityMultiplier);
 
             bool periodActive = !active && _periodLightActive;
@@ -4929,23 +4957,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 _domeMaterial.SetColor("_EmissionColor", Color.black);
             }
             _domeMaterial.DisableKeyword("_EMISSION");
-            if (_rotorMaterial != null)
-            {
-                float intensity = active ? _intensityMultiplier : 0f;
-                float emission = SirenBarEmission * intensity;
-                bool hasEmission = _rotorMaterial.HasProperty("_EmissionColor");
-                // Lit bars get a subdued glass tint plus actual HDR emission.
-                // The unlit fallback uses that same HDR output as base colour.
-                float tint = hasEmission ? 0.12f * intensity : emission;
-                Color rotorColor = new Color(tint, 0f, 0f, SirenBarAlpha);
-                SetColor(_rotorMaterial, "_BaseColor", rotorColor);
-                SetColor(_rotorMaterial, "_Color", rotorColor);
-                if (hasEmission)
-                {
-                    _rotorMaterial.EnableKeyword("_EMISSION");
-                    _rotorMaterial.SetColor("_EmissionColor", new Color(emission, 0f, 0f, 1f));
-                }
-            }
+            UpdateSirenGlow(active);
             if (_periodEmitterMaterial != null)
             {
                 Color emitterColor = periodActive
@@ -4957,6 +4969,30 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 {
                     _periodEmitterMaterial.SetColor("_EmissionColor", emitterColor);
                 }
+            }
+        }
+
+        private void UpdateSirenGlow(bool active)
+        {
+            // A small swell twice per revolution complements the two rotating
+            // lights. Keep both real spotlights continuously lit and the glass
+            // opacity constant; only the red emission/haze gently varies.
+            float pulse = 1f - SirenGlowPulseDepth +
+                          SirenGlowPulseDepth * Mathf.Cos(_angle * Mathf.Deg2Rad * 2f);
+            float intensity = active ? _intensityMultiplier : 0f;
+            _beamVisual.UpdateGlow(intensity, pulse);
+            if (_rotorMaterial == null) return;
+
+            float emission = SirenBarEmission * intensity * pulse;
+            bool hasEmission = _rotorMaterial.HasProperty("_EmissionColor");
+            float tint = hasEmission ? 0.12f * intensity : emission;
+            Color rotorColor = new Color(tint, 0f, 0f, SirenBarAlpha);
+            SetColor(_rotorMaterial, "_BaseColor", rotorColor);
+            SetColor(_rotorMaterial, "_Color", rotorColor);
+            if (hasEmission)
+            {
+                _rotorMaterial.EnableKeyword("_EMISSION");
+                _rotorMaterial.SetColor("_EmissionColor", new Color(emission, 0f, 0f, 1f));
             }
         }
 

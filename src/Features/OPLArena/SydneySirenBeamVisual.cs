@@ -12,8 +12,8 @@ internal sealed class SydneySirenBeamVisual
 {
     private const int Segments = 24;
     private const int Rings = 12;
-    private const float VisibleLength = 5f;
-    private const float ConeOpacity = 0.13f;
+    private const float VisibleLength = 4f;
+    private const float ConeOpacity = 0.045f;
     private readonly MeshRenderer[] _renderers;
     private readonly Mesh _mesh;
     private readonly Material _material;
@@ -37,12 +37,13 @@ internal sealed class SydneySirenBeamVisual
             globalIlluminationFlags = MaterialGlobalIlluminationFlags.None
         };
         SetFloat("_Surface", 1f);
-        SetFloat("_Blend", 0f);
+        SetFloat("_Blend", 2f);
         SetFloat("_AlphaClip", 0f);
         SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-        SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-        SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+        // Faint additive haze adds red light without darkening the background.
+        SetFloat("_DstBlend", (float)BlendMode.One);
+        SetFloat("_SrcBlendAlpha", (float)BlendMode.Zero);
+        SetFloat("_DstBlendAlpha", (float)BlendMode.One);
         SetFloat("_ZWrite", 0f);
         SetFloat("_ZTest", (float)CompareFunction.LessEqual);
         // The viewer can see either side or be inside a cone. Both are drawn
@@ -84,15 +85,21 @@ internal sealed class SydneySirenBeamVisual
     internal void SetActive(bool active, float multiplier)
     {
         float intensity = Mathf.Clamp(multiplier, 0f, 3f);
+        UpdateGlow(active ? intensity : 0f, 1f);
+        foreach (MeshRenderer renderer in _renderers)
+        {
+            if (renderer != null) renderer.enabled = active && intensity > 0f;
+        }
+    }
+
+    internal void UpdateGlow(float multiplier, float pulse)
+    {
+        float intensity = Mathf.Clamp(multiplier, 0f, 3f) * Mathf.Clamp(pulse, 0.88f, 1f);
         Color colour = new Color(1.2f * intensity, 0f, 0f, ConeOpacity);
         if (_material != null)
         {
             if (_material.HasProperty("_BaseColor")) _material.SetColor("_BaseColor", colour);
             if (_material.HasProperty("_Color")) _material.SetColor("_Color", colour);
-        }
-        foreach (MeshRenderer renderer in _renderers)
-        {
-            if (renderer != null) renderer.enabled = active && intensity > 0f;
         }
     }
 
