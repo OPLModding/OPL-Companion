@@ -2,6 +2,15 @@
 
 OPL Companion is a Puck plugin providing OPL server companion features, including server-browser presentation, message-board and settings tools, competitive skating configuration, zone overlays, goalie practice controls, and optional administrator-controlled trophy displays.
 
+## Scoreboard stat alignment
+
+On clients, Companion centres the SOG and SV% headings above their values and
+matches their column spacing to G/A/P. The fix applies when the native scoreboard
+initializes and renders, including player joins and stat updates. It works on
+servers without DomaStatsBranch and restores the previous layout when Companion
+is disabled. Row backgrounds, hover colours, stat values and sorting are left to
+Puck and installed reskins.
+
 ## Competitive skating admin panel
 
 Listed server admins can open F3 to edit skating settings when the server enables the panel. The integration label shows which server plugin supplies the live values. OPL Skating provides 35 controls and owns its startup settings in `config/OPLSkating.json`. Supported standalone PakCompetitiveSkating versions use `PakSkatingConfig.json`.

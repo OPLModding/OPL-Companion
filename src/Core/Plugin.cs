@@ -99,6 +99,7 @@ public sealed class Plugin : IPuckPlugin
             StartService(TrophyClient.Initialize, TrophyClient.Shutdown);
 #endif
             cleanup.Push(ServerBrowserBannerStyling.Clear);
+            cleanup.Push(ScoreboardStatTextLayout.Clear);
             ApplyClientPatches();
             LogPatchedMethods();
             MarkThisCopyActive();
@@ -209,6 +210,7 @@ public sealed class Plugin : IPuckPlugin
         GoalieWarmupPuckTracking.ApplyPatches(Harmony);
         LoadOrder.ApplyPatches(Harmony);
         ServerBrowserBannerStyling.ApplyPatches(Harmony);
+        ScoreboardStatTextLayout.ApplyPatches(Harmony);
 #if TROPHY_COMMANDS
         TrophyServer.ApplyPatches(Harmony);
 #endif
