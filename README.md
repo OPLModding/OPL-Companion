@@ -28,7 +28,7 @@ Changing the toggle displays `Changes will be reflected next time you enter a
 server`. The arena selection is refreshed for the next arena load.
 
 `FLOODLIGHT FIELD ILLUMINATION` in `Settings > Game` adjusts the ice and board
-lighting live from 0x to 20x (default 10x). Field beams aim downward with overlapping corner
+lighting live from 0x to 20x (default 9x). Field beams aim downward with overlapping corner
 coverage. TLAN's live floodlight state controls activation, including dawn/dusk
 hysteresis; its natural sun lights the field during the day and its directional
 night key casts scenery shadows at night. With `stickShadows: true`, sticks use

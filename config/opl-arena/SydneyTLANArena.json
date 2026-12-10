@@ -6,7 +6,7 @@
     "floodlightReflectionMultiplier": 1.0,
     "floodlightShadows": false,
     "stickShadows": true,
-    "floodlightFieldIlluminationMultiplier": 10.0,
+    "floodlightFieldIlluminationMultiplier": 9.0,
     "floodlightIntensityScaleVersion": 3,
     "goalSirenIntensityMultiplier": 1.0,
     "goalSirenIntensityScaleVersion": 1,

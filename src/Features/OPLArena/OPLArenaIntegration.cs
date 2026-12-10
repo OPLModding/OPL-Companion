@@ -2258,7 +2258,7 @@ internal static class TlanSydneyAdapter
                     }
                     if (json.IndexOf("\"floodlightFieldIlluminationMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        loaded.floodlightFieldIlluminationMultiplier = 10f;
+                        loaded.floodlightFieldIlluminationMultiplier = 9f;
                     }
                     if (json.IndexOf("\"goalSirenIntensityMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
                     {
@@ -2284,7 +2284,7 @@ internal static class TlanSydneyAdapter
                         // a field multiplier the player already tuned.
                         loaded.floodlightIntensityMultiplier = 1f;
                         loaded.floodlightIntensityMax = 500f;
-                        if (Mathf.Approximately(loaded.floodlightFieldIlluminationMultiplier, 1.5f)) loaded.floodlightFieldIlluminationMultiplier = 10f;
+                        if (Mathf.Approximately(loaded.floodlightFieldIlluminationMultiplier, 1.5f)) loaded.floodlightFieldIlluminationMultiplier = 9f;
                         loaded.floodlightIntensityScaleVersion = 3;
                         migratedIntensity = true;
                     }
@@ -2588,7 +2588,7 @@ internal sealed class SydneyAdapterConfig
     // sun/night key, which is the shadow path supported by the game build.
     public bool floodlightShadows = false;
     public bool stickShadows = true;
-    public float floodlightFieldIlluminationMultiplier = 10f;
+    public float floodlightFieldIlluminationMultiplier = 9f;
     public int floodlightIntensityScaleVersion = 3;
     public float goalSirenIntensityMultiplier = 1f;
     public int goalSirenIntensityScaleVersion = 1;
@@ -3967,6 +3967,9 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     private int _lastScoredEnd;
     private int _replayScoredEnd;
     private float _replayGoalProgress;
+    private bool _replayGoalApproachSeen;
+    private bool _replayGoalBoundsResolved;
+    private Bounds _replayGoalMouthBounds;
     private bool _replayGoalTriggered;
     private float _nextPhasePoll;
     private bool _disabledStateApplied;
@@ -4109,6 +4112,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             {
                 _replayScoredEnd = _lastScoredEnd;
                 _replayGoalProgress = float.MinValue;
+                _replayGoalApproachSeen = false;
+                _replayGoalBoundsResolved = false;
                 _replayGoalTriggered = false;
                 for (int i = 0; i < _units.Count; i++)
                 {
@@ -4124,6 +4129,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 }
                 _replayScoredEnd = 0;
                 _replayGoalProgress = float.MinValue;
+                _replayGoalApproachSeen = false;
+                _replayGoalBoundsResolved = false;
                 _replayGoalTriggered = false;
             }
         }
@@ -4165,6 +4172,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         }
 
         IReadOnlyList<Puck> replayPucks = PuckRegistry.GetReplayPucks();
+        bool hasGoalMouthBounds = TryGetReplayGoalMouthBounds(out Bounds goalMouthBounds);
         for (int i = 0; i < replayPucks.Count; i++)
         {
             Puck replayPuck = replayPucks[i];
@@ -4181,10 +4189,27 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 _replayGoalProgress = progress;
             }
 
-            // The Sydney goal line is approximately 40.3m from centre ice.
-            // Requiring the puck to reach this line prevents the siren from
-            // starting at the beginning of the replay.
+            // Ignore a replay whose first visible sample is already at or past
+            // the goal. The old threshold-only test could fire on that initial
+            // sample, before the replay showed the puck entering the goal.
             if (progress < SydneyReplayGoalLine)
+            {
+                _replayGoalApproachSeen = true;
+                continue;
+            }
+
+            // Prefer the actual goal-mouth bounds used by the game. This keeps
+            // the light tied to the replay puck entering the goal trigger,
+            // rather than to an approximate centre-ice distance. The distance
+            // fallback remains for scenes where the goal objects are not ready.
+            if (hasGoalMouthBounds)
+            {
+                if (!_replayGoalApproachSeen || !goalMouthBounds.Contains(replayPuck.transform.position))
+                {
+                    continue;
+                }
+            }
+            else if (!_replayGoalApproachSeen || progress < SydneyReplayGoalLine)
             {
                 continue;
             }
@@ -4200,6 +4225,36 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 }
             }
         }
+    }
+
+    private bool TryGetReplayGoalMouthBounds(out Bounds bounds)
+    {
+        if (_replayGoalBoundsResolved)
+        {
+            bounds = _replayGoalMouthBounds;
+            return bounds.size.sqrMagnitude > 0.0001f;
+        }
+
+        _replayGoalBoundsResolved = true;
+        Goal[] goals = UnityEngine.Object.FindObjectsByType<Goal>(FindObjectsSortMode.None);
+        for (int i = 0; i < goals.Length; i++)
+        {
+            if (goals[i] == null)
+            {
+                continue;
+            }
+
+            Bounds candidate = goals[i].MouthBounds;
+            if ((_replayScoredEnd > 0 && candidate.center.z > 0f) ||
+                (_replayScoredEnd < 0 && candidate.center.z < 0f))
+            {
+                _replayGoalMouthBounds = candidate;
+                break;
+            }
+        }
+
+        bounds = _replayGoalMouthBounds;
+        return bounds.size.sqrMagnitude > 0.0001f;
     }
 
     public static void TryHandleWarmupCommand(string content)
