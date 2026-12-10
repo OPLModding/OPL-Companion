@@ -2358,6 +2358,8 @@ internal static class TlanSydneyAdapter
                 SydneyAdapterConfig loaded = JsonUtility.FromJson<SydneyAdapterConfig>(json);
                 if (loaded != null)
                 {
+                    bool hasSavedSirenIntensity = json.IndexOf("\"goalSirenIntensityMultiplier\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool replacedLegacySirenDefault = false;
                     if (json.IndexOf("\"oplArenaEnabled\"", StringComparison.OrdinalIgnoreCase) < 0)
                     {
                         loaded.oplArenaEnabled = true;
@@ -2370,18 +2372,19 @@ internal static class TlanSydneyAdapter
                     {
                         loaded.floodlightFieldIlluminationMultiplier = 9f;
                     }
-                    if (json.IndexOf("\"goalSirenIntensityMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    if (!hasSavedSirenIntensity)
                     {
-                        loaded.goalSirenIntensityMultiplier = 1f;
+                        loaded.goalSirenIntensityMultiplier = SydneyAdapterConfig.DefaultSirenBeamIntensity;
                     }
                     if (json.IndexOf("\"goalSirenIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0 || loaded.goalSirenIntensityScaleVersion < 1)
                     {
                         // The original 6x value was the built-in default, not a
-                        // deliberate player tuning. Bring that default down to a
-                        // useful baseline while preserving other custom values.
+                        // deliberate player tuning. Use the current defaults
+                        // while preserving other custom values.
                         if (Mathf.Approximately(loaded.goalSirenIntensityMultiplier, 6f))
                         {
-                            loaded.goalSirenIntensityMultiplier = 1f;
+                            loaded.goalSirenIntensityMultiplier = SydneyAdapterConfig.DefaultSirenBeamIntensity;
+                            replacedLegacySirenDefault = true;
                         }
                         loaded.goalSirenIntensityScaleVersion = 1;
                         migratedGoalLight = true;
@@ -2391,9 +2394,10 @@ internal static class TlanSydneyAdapter
                         // The former combined slider drove emission with its
                         // square root. Preserve that glow on the new linear
                         // scale while retaining the saved beam intensity.
-                        loaded.goalSirenHousingGlowMultiplier = Mathf.Round(Mathf.Sqrt(Mathf.Clamp(
-                            loaded.goalSirenIntensityMultiplier, SydneyAdapterConfig.MinSirenIntensity,
-                            SydneyAdapterConfig.MaxSirenIntensity)) * 100f) / 100f;
+                        loaded.goalSirenHousingGlowMultiplier = hasSavedSirenIntensity && !replacedLegacySirenDefault
+                            ? Mathf.Round(Mathf.Sqrt(Mathf.Clamp(loaded.goalSirenIntensityMultiplier,
+                                SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity)) * 100f) / 100f
+                            : SydneyAdapterConfig.DefaultSirenHousingGlow;
                         migratedGoalLight = true;
                     }
                     if (json.IndexOf("\"goalSirenRotationSpeedMultiplier\"", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -2711,6 +2715,8 @@ internal sealed class SydneyAdapterConfig
 {
     public const float MinSirenIntensity = 1f;
     public const float MaxSirenIntensity = 10f;
+    public const float DefaultSirenBeamIntensity = 4f;
+    public const float DefaultSirenHousingGlow = 10f;
 
     public bool oplArenaEnabled = true;
     public float floodlightIntensityMultiplier = 1f;
@@ -2723,9 +2729,9 @@ internal sealed class SydneyAdapterConfig
     public bool stickShadows = true;
     public float floodlightFieldIlluminationMultiplier = 9f;
     public int floodlightIntensityScaleVersion = 3;
-    public float goalSirenIntensityMultiplier = 1f;
+    public float goalSirenIntensityMultiplier = DefaultSirenBeamIntensity;
     public int goalSirenIntensityScaleVersion = 1;
-    public float goalSirenHousingGlowMultiplier = 1f;
+    public float goalSirenHousingGlowMultiplier = DefaultSirenHousingGlow;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
 }
@@ -4132,12 +4138,12 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         Bounds lightingBounds = GetSirenLightingBounds(arenaRoot);
         if (positiveDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(positiveDome, 1, intensityMultiplier, housingGlowMultiplier,
+            _units.Add(new SydneyGoalSirenUnit(positiveDome, GetGoalEnd(positiveDome.transform.position.z), intensityMultiplier, housingGlowMultiplier,
                 GetSirenLightRange(positiveDome.transform.position, lightingBounds)));
         }
         if (negativeDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(negativeDome, -1, intensityMultiplier, housingGlowMultiplier,
+            _units.Add(new SydneyGoalSirenUnit(negativeDome, GetGoalEnd(negativeDome.transform.position.z), intensityMultiplier, housingGlowMultiplier,
                 GetSirenLightRange(negativeDome.transform.position, lightingBounds)));
         }
 
@@ -4374,15 +4380,11 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                 continue;
             }
 
-            for (int unitIndex = 0; unitIndex < _units.Count; unitIndex++)
+            if (ActivateScoredEnd(_replayScoredEnd))
             {
-                if (_units[unitIndex].Side == _replayScoredEnd)
-                {
-                    _units[unitIndex].Trigger();
-                    _replayGoalTriggered = true;
-                    Debug.Log("[SydneyTLANArena] Replay puck reached the goal; replay siren activated at the scored end.");
-                    return;
-                }
+                _replayGoalTriggered = true;
+                Debug.Log("[SydneyTLANArena] Replay puck reached the goal; replay siren activated only at the scored end.");
+                return;
             }
         }
     }
@@ -4490,34 +4492,86 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
     private void OnGoalScored(GoalScored payload)
     {
+        UpdatePhaseState();
+        if (_manualOverride)
+        {
+            return;
+        }
+
         int scoredEnd = DetermineScoredEnd(payload);
         if (scoredEnd == 0)
         {
+            _lastScoredEnd = 0;
+            ActivateScoredEnd(0);
             Debug.LogWarning("[SydneyTLANArena] Goal scored event did not expose a usable end position or scoring team; siren not triggered.");
             return;
         }
 
+        _lastScoredEnd = scoredEnd;
+        if (_lastPhase == GamePhase.Replay)
+        {
+            // A delayed goal notification may arrive after replay starts. Keep
+            // waiting for its puck to enter the net instead of lighting early.
+            if (_replayScoredEnd != scoredEnd)
+            {
+                _replayScoredEnd = scoredEnd;
+                _replayGoalProgress = float.MinValue;
+                _replayGoalApproachSeen = false;
+                _replayGoalBoundsResolved = false;
+                _replayGoalMouthBounds = default;
+                _replayGoalTriggered = false;
+                ActivateScoredEnd(0);
+            }
+            return;
+        }
+
+        if (ActivateScoredEnd(scoredEnd))
+        {
+            Debug.Log("[SydneyTLANArena] Triggered Sydney emergency siren only at the scored goal end (z side " + scoredEnd + ").");
+        }
+    }
+
+    private bool ActivateScoredEnd(int scoredEnd)
+    {
+        if (_manualOverride) return false;
+
+        SydneyGoalSirenUnit target = null;
         for (int i = 0; i < _units.Count; i++)
         {
-            if (_units[i].Side == scoredEnd)
+            _units[i].ClearGoalActive();
+            if (target == null && scoredEnd != 0 && _units[i].Side == scoredEnd)
             {
-                if (_manualOverride)
-                {
-                    return;
-                }
-                _lastScoredEnd = scoredEnd;
-                _units[i].Trigger();
-                Debug.Log("[SydneyTLANArena] Triggered Sydney emergency siren at the scored goal end (z side " + scoredEnd + ").");
-                return;
+                target = _units[i];
             }
         }
+        if (target == null) return false;
+        target.Trigger();
+        return true;
     }
 
     private static int DetermineScoredEnd(GoalScored goal)
     {
+        // Goal.Team is the defending team. Use the actual opposite goal's
+        // world position, including when the notified puck has already reset.
+        PlayerTeam defendingTeam = goal.ByTeam == PlayerTeam.Red ? PlayerTeam.Blue :
+            goal.ByTeam == PlayerTeam.Blue ? PlayerTeam.Red : PlayerTeam.None;
+        if (defendingTeam != PlayerTeam.None)
+        {
+            Goal targetGoal = GoalRegistry.GetGoal(defendingTeam);
+            if (targetGoal != null)
+            {
+                int side = GetGoalEnd(targetGoal.MouthBounds.center.z);
+                if (side != 0) return side;
+            }
+        }
         if (goal.Puck && Mathf.Abs(goal.Puck.transform.position.z) > 5f)
-            return goal.Puck.transform.position.z > 0f ? 1 : -1;
-        return goal.ByTeam == PlayerTeam.Red ? 1 : goal.ByTeam == PlayerTeam.Blue ? -1 : 0;
+            return GetGoalEnd(goal.Puck.transform.position.z);
+        return 0;
+    }
+
+    private static int GetGoalEnd(float worldZ)
+    {
+        return worldZ > 0f ? 1 : worldZ < 0f ? -1 : 0;
     }
 
     private static Renderer FindRenderer(GameObject root, string objectName)

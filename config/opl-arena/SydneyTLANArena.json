@@ -8,9 +8,9 @@
     "stickShadows": true,
     "floodlightFieldIlluminationMultiplier": 9.0,
     "floodlightIntensityScaleVersion": 3,
-    "goalSirenIntensityMultiplier": 1.0,
+    "goalSirenIntensityMultiplier": 4.0,
     "goalSirenIntensityScaleVersion": 1,
-    "goalSirenHousingGlowMultiplier": 1.0,
+    "goalSirenHousingGlowMultiplier": 10.0,
     "iceReflectionFilter": true,
     "overheadNettingEnabled": false
 }

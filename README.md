@@ -64,9 +64,9 @@ direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
 `GOAL SIREN BEAM INTENSITY` adjusts the red spotlights' surface illumination and
-visible shafts from 1x to 10x (default 1x), retaining the saved
+visible shafts from 1x to 10x (default 4x), retaining the saved
 `goalSirenIntensityMultiplier` value. `GOAL SIREN HOUSING GLOW` independently
-adjusts housing, bulb and bar glow on a linear 1x to 10x scale (default 1x),
+adjusts housing, bulb and bar glow on a linear 1x to 10x scale (default 10x),
 saved as `goalSirenHousingGlowMultiplier`. Existing combined intensity settings
 seed the new glow control with their square root to retain the previous emission
 level; subsequent beam adjustments do not change the glow. The green period
@@ -104,6 +104,9 @@ removed from saved configuration on migration.
 
 In warmup, `/sirens on` and `/sirens off` test the red sirens;
 `/periodlight on` and `/periodlight off` test the fixed-strength green lights.
+The siren test command activates both ends. Live goals activate only the siren
+beside the goal that conceded, clearing the opposite end. Replay keeps that
+same end and waits for the replay puck to enter the goal before activating it.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps
