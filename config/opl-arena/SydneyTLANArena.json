@@ -10,7 +10,7 @@
     "floodlightIntensityScaleVersion": 3,
     "goalSirenIntensityMultiplier": 1.0,
     "goalSirenIntensityScaleVersion": 1,
-    "goalSirenRotationSpeedMultiplier": 1.0,
+    "goalSirenHousingGlowMultiplier": 1.0,
     "iceReflectionFilter": true,
     "overheadNettingEnabled": false
 }

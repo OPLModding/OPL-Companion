@@ -546,7 +546,7 @@ internal static class TlanSydneyAdapter
         VisualElement existingGoalRow = gameTab.Q<VisualElement>("SydneyTLANArenaGoalLightIntensityRow");
         if (existingGoalRow != null)
         {
-            AddOplArenaGoalRotationSpeedSlider(gameTab, existingGoalRow);
+            AddOplArenaGoalHousingGlowSlider(gameTab, existingGoalRow);
             return;
         }
 
@@ -573,9 +573,9 @@ internal static class TlanSydneyAdapter
                 flexGrow = 1f
             }
         };
-        Label title = new Label("GOAL SIREN INTENSITY");
+        Label title = new Label("GOAL SIREN BEAM INTENSITY");
         title.style.fontSize = 16f;
-        Label description = new Label("Adjusts the red sirens; green period lights stay at 3x");
+        Label description = new Label("Adjusts the red beams and their illumination of surfaces");
         description.style.fontSize = 12f;
         description.style.color = new StyleColor(new Color(0.62f, 0.62f, 0.62f, 1f));
         textColumn.Add(title);
@@ -612,20 +612,20 @@ internal static class TlanSydneyAdapter
             insertIndex = parent.childCount - 1;
         }
         parent.Insert(Mathf.Clamp(insertIndex + 1, 0, parent.childCount), row);
-        AddOplArenaGoalRotationSpeedSlider(gameTab, row);
+        AddOplArenaGoalHousingGlowSlider(gameTab, row);
     }
 
-    private static void AddOplArenaGoalRotationSpeedSlider(Tab gameTab, VisualElement anchorRow)
+    private static void AddOplArenaGoalHousingGlowSlider(Tab gameTab, VisualElement anchorRow)
     {
         if (gameTab == null || gameTab.contentContainer == null ||
-            gameTab.Q<VisualElement>("SydneyTLANArenaGoalRotationSpeedRow") != null)
+            gameTab.Q<VisualElement>("SydneyTLANArenaGoalHousingGlowRow") != null)
         {
             return;
         }
 
         VisualElement row = new VisualElement
         {
-            name = "SydneyTLANArenaGoalRotationSpeedRow"
+            name = "SydneyTLANArenaGoalHousingGlowRow"
         };
         if (anchorRow != null)
         {
@@ -646,9 +646,9 @@ internal static class TlanSydneyAdapter
                 flexGrow = 1f
             }
         };
-        Label title = new Label("GOAL SIREN ROTATION SPEED");
+        Label title = new Label("GOAL SIREN HOUSING GLOW");
         title.style.fontSize = 16f;
-        Label description = new Label("Adjusts the two opposing red beams; 1x = 270 degrees/second");
+        Label description = new Label("Adjusts red housing and bulb glow; glass opacity stays constant");
         description.style.fontSize = 12f;
         description.style.color = new StyleColor(new Color(0.62f, 0.62f, 0.62f, 1f));
         textColumn.Add(title);
@@ -656,10 +656,10 @@ internal static class TlanSydneyAdapter
 
         Slider slider = new Slider
         {
-            name = "SydneyTLANArenaGoalRotationSpeedSlider",
-            lowValue = 0f,
-            highValue = 3f,
-            value = GetGoalSirenRotationSpeedMultiplier(),
+            name = "SydneyTLANArenaGoalHousingGlowSlider",
+            lowValue = SydneyAdapterConfig.MinSirenIntensity,
+            highValue = SydneyAdapterConfig.MaxSirenIntensity,
+            value = GetGoalSirenHousingGlowMultiplier(),
             direction = SliderDirection.Horizontal,
             showInputField = true
         };
@@ -670,9 +670,9 @@ internal static class TlanSydneyAdapter
         slider.RegisterCallback<AttachToPanelEvent>(_ => StyleOplArenaSlider(slider));
         slider.RegisterValueChangedCallback(change =>
         {
-            float value = Mathf.Clamp(change.newValue, 0f, 3f);
+            float value = Mathf.Clamp(change.newValue, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             slider.SetValueWithoutNotify(value);
-            SetGoalSirenRotationSpeedMultiplier(value);
+            SetGoalSirenHousingGlowMultiplier(value);
         });
 
         row.Add(textColumn);
@@ -727,29 +727,29 @@ internal static class TlanSydneyAdapter
         {
             if (controllers[i] != null)
             {
-                controllers[i].SetIntensityMultiplier(clamped);
+                controllers[i].SetBeamIntensityMultiplier(clamped);
             }
         }
 
-        Debug.Log("[SydneyTLANArena] Red goal siren intensity multiplier set to " + clamped.ToString("0.##") + "x.");
+        Debug.Log("[SydneyTLANArena] Red goal siren beam intensity multiplier set to " + clamped.ToString("0.##") + "x.");
     }
 
-    private static float GetGoalSirenRotationSpeedMultiplier()
+    private static float GetGoalSirenHousingGlowMultiplier()
     {
         _adapterConfig ??= LoadAdapterConfig();
-        return Mathf.Clamp(_adapterConfig.goalSirenRotationSpeedMultiplier, 0f, 3f);
+        return Mathf.Clamp(_adapterConfig.goalSirenHousingGlowMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
     }
 
-    private static void SetGoalSirenRotationSpeedMultiplier(float multiplier)
+    private static void SetGoalSirenHousingGlowMultiplier(float multiplier)
     {
         _adapterConfig ??= LoadAdapterConfig();
-        float clamped = Mathf.Clamp(multiplier, 0f, 3f);
-        if (Mathf.Abs(_adapterConfig.goalSirenRotationSpeedMultiplier - clamped) < 0.001f)
+        float clamped = Mathf.Clamp(multiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
+        if (Mathf.Abs(_adapterConfig.goalSirenHousingGlowMultiplier - clamped) < 0.001f)
         {
             return;
         }
 
-        _adapterConfig.goalSirenRotationSpeedMultiplier = clamped;
+        _adapterConfig.goalSirenHousingGlowMultiplier = clamped;
         SaveAdapterConfig(_adapterConfig);
 
         SydneyGoalSirenController[] controllers = UnityEngine.Object.FindObjectsByType<SydneyGoalSirenController>(FindObjectsSortMode.None);
@@ -757,11 +757,11 @@ internal static class TlanSydneyAdapter
         {
             if (controllers[i] != null)
             {
-                controllers[i].SetRotationSpeedMultiplier(clamped);
+                controllers[i].SetHousingGlowMultiplier(clamped);
             }
         }
 
-        Debug.Log("[SydneyTLANArena] Goal siren rotation speed multiplier set to " + clamped.ToString("0.##") + "x.");
+        Debug.Log("[SydneyTLANArena] Goal siren housing glow multiplier set to " + clamped.ToString("0.##") + "x.");
     }
 
     private static VisualElement FindSettingsRowByLabel(VisualElement root, string labelText)
@@ -1785,7 +1785,7 @@ internal static class TlanSydneyAdapter
                 sirenController = arenaRoot.AddComponent<SydneyGoalSirenController>();
             }
             SydneyAdapterConfig sirenConfig = _adapterConfig ?? LoadAdapterConfig();
-            sirenController.Initialize(arenaRoot, sirenConfig.goalSirenIntensityMultiplier, sirenConfig.goalSirenRotationSpeedMultiplier);
+            sirenController.Initialize(arenaRoot, sirenConfig.goalSirenIntensityMultiplier, sirenConfig.goalSirenHousingGlowMultiplier);
 
             // Some TLAN builds do not invoke their native floodlight attachment
             // successfully for the Sydney hierarchy. Ensure Companion still owns
@@ -2374,10 +2374,6 @@ internal static class TlanSydneyAdapter
                     {
                         loaded.goalSirenIntensityMultiplier = 1f;
                     }
-                    if (json.IndexOf("\"goalSirenRotationSpeedMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
-                    {
-                        loaded.goalSirenRotationSpeedMultiplier = 1f;
-                    }
                     if (json.IndexOf("\"goalSirenIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0 || loaded.goalSirenIntensityScaleVersion < 1)
                     {
                         // The original 6x value was the built-in default, not a
@@ -2388,6 +2384,20 @@ internal static class TlanSydneyAdapter
                             loaded.goalSirenIntensityMultiplier = 1f;
                         }
                         loaded.goalSirenIntensityScaleVersion = 1;
+                        migratedGoalLight = true;
+                    }
+                    if (json.IndexOf("\"goalSirenHousingGlowMultiplier\"", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        // The former combined slider drove emission with its
+                        // square root. Preserve that glow on the new linear
+                        // scale while retaining the saved beam intensity.
+                        loaded.goalSirenHousingGlowMultiplier = Mathf.Round(Mathf.Sqrt(Mathf.Clamp(
+                            loaded.goalSirenIntensityMultiplier, SydneyAdapterConfig.MinSirenIntensity,
+                            SydneyAdapterConfig.MaxSirenIntensity)) * 100f) / 100f;
+                        migratedGoalLight = true;
+                    }
+                    if (json.IndexOf("\"goalSirenRotationSpeedMultiplier\"", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
                         migratedGoalLight = true;
                     }
                     if (json.IndexOf("\"floodlightIntensityScaleVersion\"", StringComparison.OrdinalIgnoreCase) < 0 || loaded.floodlightIntensityScaleVersion < 3)
@@ -2422,7 +2432,7 @@ internal static class TlanSydneyAdapter
         }
         config.floodlightReflectionMultiplier = Mathf.Clamp(config.floodlightReflectionMultiplier, 0f, 5f);
         config.goalSirenIntensityMultiplier = Mathf.Clamp(config.goalSirenIntensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
-        config.goalSirenRotationSpeedMultiplier = Mathf.Clamp(config.goalSirenRotationSpeedMultiplier, 0f, 3f);
+        config.goalSirenHousingGlowMultiplier = Mathf.Clamp(config.goalSirenHousingGlowMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         config.goalSirenIntensityScaleVersion = 1;
         Debug.Log("[SydneyTLANArena] Floodlight intensity multiplier=" + config.floodlightIntensityMultiplier.ToString("0.##") +
                   "x, effective maximum=" + config.floodlightIntensityMax.ToString("0.#") + ".");
@@ -2458,8 +2468,9 @@ internal static class TlanSydneyAdapter
             settings["goalSirenIntensityMultiplier"] = goalLightValue.RootElement.Clone();
             using var goalLightVersionValue = System.Text.Json.JsonDocument.Parse(config.goalSirenIntensityScaleVersion.ToString(CultureInfo.InvariantCulture));
             settings["goalSirenIntensityScaleVersion"] = goalLightVersionValue.RootElement.Clone();
-            using var goalRotationSpeedValue = System.Text.Json.JsonDocument.Parse(config.goalSirenRotationSpeedMultiplier.ToString(CultureInfo.InvariantCulture));
-            settings["goalSirenRotationSpeedMultiplier"] = goalRotationSpeedValue.RootElement.Clone();
+            using var goalHousingGlowValue = System.Text.Json.JsonDocument.Parse(config.goalSirenHousingGlowMultiplier.ToString(CultureInfo.InvariantCulture));
+            settings["goalSirenHousingGlowMultiplier"] = goalHousingGlowValue.RootElement.Clone();
+            settings.Remove("goalSirenRotationSpeedMultiplier");
             File.WriteAllText(configPath, System.Text.Json.JsonSerializer.Serialize(settings,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
@@ -2683,6 +2694,7 @@ internal static class TlanSydneyAdapter
             settings?.Q<VisualElement>("SydneyTLANArenaOplToggle"))?.RemoveFromHierarchy();
         settings?.Q<VisualElement>("SydneyTLANArenaFieldIlluminationRow")?.RemoveFromHierarchy();
         settings?.Q<VisualElement>("SydneyTLANArenaGoalLightIntensityRow")?.RemoveFromHierarchy();
+        settings?.Q<VisualElement>("SydneyTLANArenaGoalHousingGlowRow")?.RemoveFromHierarchy();
         settings?.Q<VisualElement>("SydneyTLANArenaGoalRotationSpeedRow")?.RemoveFromHierarchy();
         _settingsToggleAdded = false;
         _settingsPatchInstalled = false;
@@ -2713,7 +2725,7 @@ internal sealed class SydneyAdapterConfig
     public int floodlightIntensityScaleVersion = 3;
     public float goalSirenIntensityMultiplier = 1f;
     public int goalSirenIntensityScaleVersion = 1;
-    public float goalSirenRotationSpeedMultiplier = 1f;
+    public float goalSirenHousingGlowMultiplier = 1f;
     public bool iceReflectionFilter = true;
     public bool overheadNettingEnabled = false;
 }
@@ -4097,7 +4109,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
     private float _nextPhasePoll;
     private bool _disabledStateApplied;
 
-    public void Initialize(GameObject arenaRoot, float intensityMultiplier, float rotationSpeedMultiplier)
+    public void Initialize(GameObject arenaRoot, float intensityMultiplier, float housingGlowMultiplier)
     {
         if (_subscribed || arenaRoot == null)
         {
@@ -4120,12 +4132,12 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         Bounds lightingBounds = GetSirenLightingBounds(arenaRoot);
         if (positiveDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(positiveDome, 1, intensityMultiplier, rotationSpeedMultiplier,
+            _units.Add(new SydneyGoalSirenUnit(positiveDome, 1, intensityMultiplier, housingGlowMultiplier,
                 GetSirenLightRange(positiveDome.transform.position, lightingBounds)));
         }
         if (negativeDome != null)
         {
-            _units.Add(new SydneyGoalSirenUnit(negativeDome, -1, intensityMultiplier, rotationSpeedMultiplier,
+            _units.Add(new SydneyGoalSirenUnit(negativeDome, -1, intensityMultiplier, housingGlowMultiplier,
                 GetSirenLightRange(negativeDome.transform.position, lightingBounds)));
         }
 
@@ -4148,21 +4160,21 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         Debug.Log("[SydneyTLANArena] Warmup test commands: /sirens on|off for red sirens; /periodlight on|off for green lights.");
     }
 
-    public void SetIntensityMultiplier(float intensityMultiplier)
+    public void SetBeamIntensityMultiplier(float intensityMultiplier)
     {
         float clamped = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         for (int i = 0; i < _units.Count; i++)
         {
-            _units[i].SetIntensityMultiplier(clamped);
+            _units[i].SetBeamIntensityMultiplier(clamped);
         }
     }
 
-    public void SetRotationSpeedMultiplier(float speedMultiplier)
+    public void SetHousingGlowMultiplier(float glowMultiplier)
     {
-        float clamped = Mathf.Clamp(speedMultiplier, 0f, 3f);
+        float clamped = Mathf.Clamp(glowMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
         for (int i = 0; i < _units.Count; i++)
         {
-            _units[i].SetRotationSpeedMultiplier(clamped);
+            _units[i].SetHousingGlowMultiplier(clamped);
         }
     }
 
@@ -4596,7 +4608,8 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private const float SirenEmitterRadius = 0.145f;
         private const float SirenAssemblyScale = 0.84f;
         private const float PeriodAmbientRange = 12f;
-        private const float RotationSpeed = 270f;
+        // One full revolution in about 0.966 seconds.
+        private const float RotationSpeed = 372.6f;
         private const float DomeGlassAlpha = 0.16f;
         private const float SirenBarAlpha = 0.82f;
         private const float SirenBeamIntensity = 18f;
@@ -4609,6 +4622,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly Renderer _domeRenderer;
         private readonly int _side;
         private float _intensityMultiplier;
+        private float _housingGlowMultiplier;
         private readonly Material _domeMaterial;
         private readonly Material _sirenHousingMaterial;
         private readonly Material _rotorMaterial;
@@ -4624,7 +4638,6 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         private readonly Color _sirenColor = new Color(1f, 42f / 255f, 26f / 255f, 1f);
         private readonly Color _periodColor = new Color(0.02f, 1f, 0.04f, 1f);
         private float _angle;
-        private float _rotationSpeedMultiplier;
         private bool _goalActive;
         private bool _manualActive;
         private bool _periodLightActive;
@@ -4637,7 +4650,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
         public int Side => _side;
         public bool NeedsTick => _manualActive || _goalActive;
 
-        public SydneyGoalSirenUnit(Renderer domeRenderer, int side, float intensityMultiplier, float rotationSpeedMultiplier, float lightRange)
+        public SydneyGoalSirenUnit(Renderer domeRenderer, int side, float intensityMultiplier, float housingGlowMultiplier, float lightRange)
         {
             _sourceDomeRenderer = domeRenderer;
             _sourceDomeWasEnabled = domeRenderer.enabled;
@@ -4647,7 +4660,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             _sourceReceiveShadows = domeRenderer.receiveShadows;
             _side = side;
             _intensityMultiplier = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
-            _rotationSpeedMultiplier = Mathf.Clamp(rotationSpeedMultiplier, 0f, 3f);
+            _housingGlowMultiplier = Mathf.Clamp(housingGlowMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
             Material domeGlassMaterial = CreateGlassMaterial("Sydney Goal Dome Glass (Runtime)");
             // Draw the translucent cover after the inner bars. Red scoring
             // uses a faint emissive overlay; the green period material remains
@@ -4797,7 +4810,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             Debug.Log("[SydneyTLANArena] Red siren bars use shader '" +
                       (_rotorMaterial == null ? "none" : _rotorMaterial.shader.name) +
                       "'; material emission=" + (_rotorMaterial != null && _rotorMaterial.HasProperty("_EmissionColor")) +
-                      ", two feathered additive cone meshes, red-orange 40/24-degree spotlights, 270 degrees/s at 1x, arena lighting envelope=" + lightRange.ToString("0.#") + "m.");
+                      ", two feathered additive cone meshes, red-orange 40/24-degree spotlights, fixed " + RotationSpeed.ToString("0.#") + " degrees/s, arena lighting envelope=" + lightRange.ToString("0.#") + "m.");
             SetActive(false);
         }
 
@@ -4833,16 +4846,16 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             SetActive(true);
         }
 
-        public void SetIntensityMultiplier(float intensityMultiplier)
+        public void SetBeamIntensityMultiplier(float intensityMultiplier)
         {
             _intensityMultiplier = Mathf.Clamp(intensityMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
-            bool active = _manualActive || _goalActive;
-            SetActive(active);
+            UpdateBeamState(_manualActive || _goalActive);
         }
 
-        public void SetRotationSpeedMultiplier(float speedMultiplier)
+        public void SetHousingGlowMultiplier(float glowMultiplier)
         {
-            _rotationSpeedMultiplier = Mathf.Clamp(speedMultiplier, 0f, 3f);
+            _housingGlowMultiplier = Mathf.Clamp(glowMultiplier, SydneyAdapterConfig.MinSirenIntensity, SydneyAdapterConfig.MaxSirenIntensity);
+            UpdateSirenGlow(_manualActive || _goalActive, Camera.main);
         }
 
         public void ClearGoalActive()
@@ -4897,7 +4910,7 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
 
         private void AdvanceRotation(float deltaTime)
         {
-            _angle = (_angle + RotationSpeed * _rotationSpeedMultiplier * deltaTime) % 360f;
+            _angle = (_angle + RotationSpeed * deltaTime) % 360f;
             _rotorRoot.transform.localRotation = Quaternion.Euler(0f, _angle, 0f);
         }
 
@@ -4989,11 +5002,9 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
                     _blades[i].sharedMaterial = _rotorMaterial;
                 }
                 _blades[i].enabled = active;
-                _beamLights[i].enabled = active && _intensityMultiplier > 0f;
-                _beamLights[i].intensity = active ? SirenBeamIntensity * _intensityMultiplier : 0f;
             }
             _sirenLampRenderer.enabled = active;
-            _beamVisual.SetActive(active, _intensityMultiplier);
+            UpdateBeamState(active);
 
             bool periodActive = !active && _periodLightActive;
             _periodLight.enabled = periodActive;
@@ -5033,6 +5044,16 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
         }
 
+        private void UpdateBeamState(bool active)
+        {
+            for (int i = 0; i < _beamLights.Length; i++)
+            {
+                _beamLights[i].enabled = active;
+                _beamLights[i].intensity = active ? SirenBeamIntensity * _intensityMultiplier : 0f;
+            }
+            _beamVisual.SetActive(active, _intensityMultiplier);
+        }
+
         private void UpdateSirenGlow(bool active, Camera camera = null)
         {
             // A cosine swell twice per revolution peaks as either opposing
@@ -5052,12 +5073,13 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             float pulse = 1f - SirenGlowPulseDepth +
                           SirenGlowPulseDepth * phase;
             float intensity = active ? _intensityMultiplier : 0f;
+            float glow = active ? _housingGlowMultiplier : 0f;
             _beamVisual.UpdateGlow(intensity, pulse);
-            // Hold the cover below the bulb's glow, including at 10x. Its
-            // faint hot spot follows the beam passing behind the glass.
+            // Housing and bulb glow have their own linear scale. Beam changes
+            // do not affect either material or the constant glass opacity.
             if (_sirenHousingMaterial != null)
             {
-                float housingGlow = Mathf.Sqrt(intensity) * Mathf.Lerp(0.08f, 0.8f, (phase + 1f) * 0.5f);
+                float housingGlow = glow * Mathf.Lerp(0.08f, 0.8f, (phase + 1f) * 0.5f);
                 if (_sirenHousingMaterial.HasProperty("_EmissionColor"))
                 {
                     _sirenHousingMaterial.EnableKeyword("_EMISSION");
@@ -5073,9 +5095,9 @@ internal sealed class SydneyGoalSirenController : MonoBehaviour
             }
             if (_rotorMaterial == null) return;
 
-            float emission = SirenBarEmission * Mathf.Sqrt(intensity) * pulse;
+            float emission = SirenBarEmission * glow * pulse;
             bool hasEmission = _rotorMaterial.HasProperty("_EmissionColor");
-            float tint = hasEmission ? 0.12f * intensity : emission;
+            float tint = hasEmission ? 0.12f * glow : emission;
             Color rotorColor = new Color(_sirenColor.r * tint, _sirenColor.g * tint, _sirenColor.b * tint, SirenBarAlpha);
             SetColor(_rotorMaterial, "_BaseColor", rotorColor);
             SetColor(_rotorMaterial, "_Color", rotorColor);

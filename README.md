@@ -63,20 +63,23 @@ floodlights are on. With `iceReflectionFilter` enabled, the live game ice has
 direct specular hotspots suppressed and its nighttime reflection smoothness
 softened; the selected reskin smoothness is preserved for daylight.
 
-`GOAL SIREN INTENSITY` adjusts only the red scoring sirens from 1x to 10x
-(default 1x). Older files using the previous 6x built-in default are migrated
-to 1x; other saved values are clamped to the slider range. The green period
+`GOAL SIREN BEAM INTENSITY` adjusts the red spotlights' surface illumination and
+visible shafts from 1x to 10x (default 1x), retaining the saved
+`goalSirenIntensityMultiplier` value. `GOAL SIREN HOUSING GLOW` independently
+adjusts housing, bulb and bar glow on a linear 1x to 10x scale (default 1x),
+saved as `goalSirenHousingGlowMultiplier`. Existing combined intensity settings
+seed the new glow control with their square root to retain the previous emission
+level; subsequent beam adjustments do not change the glow. The green period
 lights always run at a fixed 3x during intermission or a warmup test, independent
-of either siren slider.
+of both sliders.
 
 The red emergency beacon has a compact emissive bulb and two rounded glass bars
 inside the translucent housing. Two opposing horizontal red-orange (`#FF2A1A`)
 spotlights sweep the surroundings, with 40-degree outer and 24-degree inner
 cones. The lights stay continuously on; bulb/bar emission pulses from 60-100%
 twice per revolution, peaking as either beam faces the camera. The housing has
-a separate faint emission pulse while its glass opacity stays fixed. Bulb and
-housing emission rise more gently than surface illumination at high intensity
-to retain the small lamp's shape.
+a separate faint emission pulse while its glass opacity stays fixed. The glow
+slider controls this emission independently of the beam intensity slider.
 
 Each spotlight has an additive cone mesh made from four faint feathered layers.
 Their silhouettes fade with viewing angle and their brightness falls with
@@ -94,9 +97,10 @@ other lights retain their TLAN settings. TLAN currently sets the URP additional
 light limit to eight per object; the sirens add two lights per goal end.
 
 Intermission uses the independent steady green emitter at 3x with no rotation.
-The scoring rotor updates in the late frame. `GOAL SIREN ROTATION SPEED`
-provides a live 0x to 3x speed control (default 1x = 270 degrees/second);
-0x holds the current angle. Existing saved slider values are retained.
+The scoring rotor updates in the late frame at a fixed 372.6 degrees/second,
+matching the tuned 1.38x setting from the former 270 degrees/second speed
+control. The rotation slider is removed, and the old rotation setting is
+removed from saved configuration on migration.
 
 In warmup, `/sirens on` and `/sirens off` test the red sirens;
 `/periodlight on` and `/periodlight off` test the fixed-strength green lights.
