@@ -60,7 +60,8 @@ using the previous 6x built-in default are migrated to 1x; deliberate custom
 values are preserved. Goal scoring uses a constant red fire-beacon effect with
 two opposing rotating beams; intermission uses a steady green light with no
 rotating elements. The scoring rotor is updated in the late frame so arena
-animation updates do not reset its rotation.
+animation updates do not reset its rotation. `GOAL SIREN ROTATION SPEED`
+provides a live `0×–3×` speed control, defaulting to `1×`.
 
 While OPL Arena is enabled, a legacy floodlight activation threshold of 85 degrees
 or higher is interpreted as TLAN's normal 3-degree twilight threshold. This keeps
