@@ -11,7 +11,7 @@ namespace OPLServerBanners;
 public sealed class Plugin : IPuckPlugin
 {
     public const string ModName = "OPLServerBanners";
-    public const string ModVersion = "1.3.0";
+    public const string ModVersion = "1.4.0";
     public const string ModGuid = "doma.oplserverbanners";
 
     private static readonly Harmony Harmony = new(ModGuid);
@@ -70,6 +70,7 @@ public sealed class Plugin : IPuckPlugin
 
                 StartService(MessageBoardServer.Initialize, MessageBoardServer.Shutdown);
                 StartService(CompetitiveSkatingConfigServer.Initialize, CompetitiveSkatingConfigServer.Shutdown);
+                StartService(GoalieDisconnectPauseServer.Initialize, GoalieDisconnectPauseServer.Shutdown);
 #if TROPHY_COMMANDS
                 StartService(TrophyServer.Initialize, TrophyServer.Shutdown);
 #endif
@@ -198,6 +199,7 @@ public sealed class Plugin : IPuckPlugin
     {
         GoaliePracticeMenuHotkeys.ApplyServerPatches(Harmony);
         GoalieSpeedCapPatches.ApplyPatches(Harmony);
+        GoalieDisconnectPauseServer.ApplyPatches(Harmony);
 #if TROPHY_COMMANDS
         TrophyServer.ApplyPatches(Harmony);
 #endif

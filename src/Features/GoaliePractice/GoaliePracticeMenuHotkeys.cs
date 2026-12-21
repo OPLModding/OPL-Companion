@@ -96,6 +96,7 @@ internal static class GoaliePracticeMenuHotkeys
             {
                 MessageBoardServer.Tick();
                 CompetitiveSkatingConfigServer.Tick();
+                GoalieDisconnectPauseServer.Tick();
 #if TROPHY_COMMANDS
                 TrophyServer.Tick();
 #endif

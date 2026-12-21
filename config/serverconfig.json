@@ -1,10 +1,13 @@
 {
-  "configVersion": 2,
+  "configVersion": 3,
   "requireWorkshopModForClients": true,
   "competitiveSkatingAdminPanelEnabled": true,
   "goalieSpeedCap": {
     "enabled": true,
     "maxSpeed": 9.25
+  },
+  "goalieDisconnectPause": {
+    "enabled": false
   },
   "servers": [
     {

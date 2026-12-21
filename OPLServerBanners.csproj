@@ -15,6 +15,7 @@
     <EnableWarmupObstacles Condition="'$(EnableWarmupObstacles)' == ''">false</EnableWarmupObstacles>
     <EnableTrophyCommands Condition="'$(EnableTrophyCommands)' == ''">false</EnableTrophyCommands>
     <PuckInstallDir Condition="'$(PuckInstallDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Puck</PuckInstallDir>
+    <PuckBuild Condition="'$(PuckBuild)' == ''">B1692</PuckBuild>
     <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
     <FrameworkPathOverride>$(PuckInstallDir)\Puck_Data\Managed</FrameworkPathOverride>
     <_TargetFrameworkDirectories>$(FrameworkPathOverride)</_TargetFrameworkDirectories>
@@ -187,7 +188,7 @@
     <ItemGroup>
       <CompanionContent Include="@(_NoneWithTargetPath)" Condition="'%(_NoneWithTargetPath.CopyToOutputDirectory)' == 'PreserveNewest'" />
     </ItemGroup>
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(CompanionPluginDir)/B1572" />
-    <Copy SourceFiles="@(CompanionContent)" DestinationFiles="@(CompanionContent->'$(CompanionPluginDir)/B1572/%(TargetPath)')" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(CompanionPluginDir)/$(PuckBuild)" />
+    <Copy SourceFiles="@(CompanionContent)" DestinationFiles="@(CompanionContent->'$(CompanionPluginDir)/$(PuckBuild)/%(TargetPath)')" />
   </Target>
 </Project>

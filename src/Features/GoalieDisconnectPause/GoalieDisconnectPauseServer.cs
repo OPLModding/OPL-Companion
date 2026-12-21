@@ -1,0 +1,573 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using HarmonyLib;
+using Unity.Netcode;
+using UnityEngine;
+
+namespace OPLServerBanners;
+
+internal static class GoalieDisconnectPauseServer
+{
+    private const string ResumeVoteName = "opl_goalie_resume";
+    private const string MuteModResumeCommand = "/resumeall";
+    private const string MuteModConfigFileName = "mutemod.json";
+
+    private static readonly FieldInfo GameModeSelectedGameModeField =
+        AccessTools.Field(typeof(GameModeManager), "selectedGameMode");
+
+    private static readonly FieldInfo ChatCommandsByNameField =
+        AccessTools.Field(typeof(ChatCommandRouter), "commandsByName");
+
+    private static EventListener? eventListener;
+    private static readonly HashSet<ulong> knownGoalieClientIds = new();
+    private static readonly List<FrozenRigidbody> frozenRigidbodies = new();
+
+    private static bool isInitialized;
+    private static bool emergencyPauseActive;
+    private static GameManager? pausedGameManager;
+    private static bool missingMuteModCommandLogged;
+    private static bool muteModConfigLoaded;
+    private static DateTime muteModConfigLastWriteUtc;
+    private static readonly HashSet<string> muteModModeratorIds = new(StringComparer.Ordinal);
+
+    public static bool IsEmergencyPauseActive => emergencyPauseActive;
+
+    public static void Initialize()
+    {
+        isInitialized = true;
+        eventListener = new EventListener();
+        eventListener.Subscribe<ClientDisconnectedFromServer>(OnClientDisconnectedFromServer);
+        eventListener.Subscribe<PlayerGameStateChanged>(OnPlayerGameStateChanged);
+        eventListener.Subscribe<PlayerSpawned>(OnPlayerSpawned);
+    }
+
+    public static void Shutdown()
+    {
+        isInitialized = false;
+        eventListener?.Dispose();
+        eventListener = null;
+        knownGoalieClientIds.Clear();
+        muteModModeratorIds.Clear();
+        muteModConfigLoaded = false;
+        muteModConfigLastWriteUtc = default;
+
+        if (emergencyPauseActive)
+        {
+            ResumeEmergencyPause(null, "Companion disabled", announce: false);
+        }
+
+        pausedGameManager = null;
+    }
+
+    public static void ApplyPatches(Harmony harmony)
+    {
+        harmony.CreateClassProcessor(typeof(GoalieDisconnectPauseCommandPatch)).Patch();
+    }
+
+    public static void Tick()
+    {
+        if (!isInitialized || NetworkManager.Singleton?.IsServer != true)
+        {
+            return;
+        }
+
+        RefreshKnownGoalies();
+
+        if (emergencyPauseActive)
+        {
+            FreezeLiveObjectsNotAlreadyTracked();
+        }
+    }
+
+    private static void OnPlayerSpawned(PlayerSpawned message)
+    {
+        UpdateKnownGoalie(message.Player);
+    }
+
+    private static void OnPlayerGameStateChanged(PlayerGameStateChanged message)
+    {
+        UpdateKnownGoalie(message.Player);
+    }
+
+    private static void OnClientDisconnectedFromServer(ClientDisconnectedFromServer message)
+    {
+        Player? player = PlayerRegistry.GetPlayerByClientId(message.ClientId);
+        bool wasGoalie = knownGoalieClientIds.Contains(message.ClientId) || IsLiveGoalie(player);
+        knownGoalieClientIds.Remove(message.ClientId);
+
+        if (!wasGoalie || !ServerConfigManager.GoalieDisconnectPause.Enabled || emergencyPauseActive)
+        {
+            return;
+        }
+
+        GameManager? gameManager = FindGameManager();
+        if (gameManager == null || gameManager.Phase != GamePhase.Play || !gameManager.IsTicking)
+        {
+            return;
+        }
+
+        PauseForGoalieDisconnect(gameManager, player, message.ClientId);
+    }
+
+    private static void PauseForGoalieDisconnect(GameManager gameManager, Player? goalie, ulong clientId)
+    {
+        frozenRigidbodies.Clear();
+        pausedGameManager = gameManager;
+
+        try
+        {
+            gameManager.Server_StopTicking();
+            FreezeLiveObjectsNotAlreadyTracked();
+            emergencyPauseActive = true;
+
+            string goalieName = goalie && !string.IsNullOrWhiteSpace(goalie.Username)
+                ? goalie.Username
+                : $"client {clientId}";
+            BroadcastMessage(
+                $"Goalie {goalieName} disconnected. Game paused. Admins/mods: /adminresume. Players: /resume to vote.");
+        }
+        catch (Exception exception)
+        {
+            RestoreFrozenObjects();
+            pausedGameManager = null;
+            gameManager.Server_StartTicking();
+            Plugin.LogError($"Failed to pause after goalie disconnect: {exception}");
+        }
+    }
+
+    private static void RefreshKnownGoalies()
+    {
+        foreach (Player player in PlayerRegistry.GetPlayers(false))
+        {
+            UpdateKnownGoalie(player);
+        }
+    }
+
+    private static void UpdateKnownGoalie(Player? player)
+    {
+        if (!player || player.IsReplay)
+        {
+            return;
+        }
+
+        if (IsLiveGoalie(player))
+        {
+            knownGoalieClientIds.Add(player.OwnerClientId);
+        }
+        else
+        {
+            knownGoalieClientIds.Remove(player.OwnerClientId);
+        }
+    }
+
+    private static bool IsLiveGoalie(Player? player)
+    {
+        return player && !player.IsReplay && player.Role == PlayerRole.Goalie &&
+               (player.Team == PlayerTeam.Blue || player.Team == PlayerTeam.Red);
+    }
+
+    private static void FreezeLiveObjectsNotAlreadyTracked()
+    {
+        foreach (PlayerBody body in PlayerRegistry.GetPlayerBodies())
+        {
+            if (body && body.Player && !body.Player.IsReplay)
+            {
+                CaptureAndFreeze(body.Rigidbody);
+            }
+        }
+
+        foreach (Stick stick in PlayerRegistry.GetSticks())
+        {
+            if (stick && stick.Player && !stick.Player.IsReplay)
+            {
+                CaptureAndFreeze(stick.Rigidbody);
+            }
+        }
+
+        foreach (Puck puck in PuckRegistry.GetPucks(false))
+        {
+            if (puck && !puck.IsReplay)
+            {
+                CaptureAndFreeze(puck.Rigidbody);
+            }
+        }
+    }
+
+    private static void CaptureAndFreeze(Rigidbody? rigidbody)
+    {
+        if (!rigidbody || IsAlreadyTracked(rigidbody))
+        {
+            return;
+        }
+
+        frozenRigidbodies.Add(new FrozenRigidbody(
+            rigidbody,
+            rigidbody.constraints,
+            rigidbody.linearVelocity,
+            rigidbody.angularVelocity));
+        rigidbody.constraints = RigidbodyConstraints.FreezeAll;
+    }
+
+    private static bool IsAlreadyTracked(Rigidbody rigidbody)
+    {
+        foreach (FrozenRigidbody frozen in frozenRigidbodies)
+        {
+            if (frozen.Rigidbody == rigidbody)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void RestoreFrozenObjects()
+    {
+        foreach (FrozenRigidbody frozen in frozenRigidbodies)
+        {
+            if (!frozen.Rigidbody)
+            {
+                continue;
+            }
+
+            frozen.Rigidbody.constraints = frozen.Constraints;
+            frozen.Rigidbody.linearVelocity = frozen.LinearVelocity;
+            frozen.Rigidbody.angularVelocity = frozen.AngularVelocity;
+        }
+
+        frozenRigidbodies.Clear();
+    }
+
+    private static void HandleResumeVote(Player player)
+    {
+        if (!emergencyPauseActive)
+        {
+            return;
+        }
+
+        VoteManager? voteManager = FindVoteManager();
+        if (voteManager == null)
+        {
+            SendError(player, "The goalie resume vote is unavailable on this server.");
+            return;
+        }
+
+        if (VoteRegistry.TryGetTeamVoteByName(ResumeVoteName, player.Team, out VoteState activeVote))
+        {
+            SendVoteResult(player, voteManager.Server_CastVote(activeVote.Id, player));
+            return;
+        }
+
+        VoteProposal proposal = new VoteProposal(
+            ResumeVoteName,
+            "Resume game",
+            "use /resume to vote",
+            "Resume the game?",
+            new[] { PlayerTeam.None, PlayerTeam.Blue, PlayerTeam.Red, PlayerTeam.Spectator },
+            ResumeFromVote);
+
+        SendVoteResult(player, voteManager.Server_StartVote(player, proposal));
+    }
+
+    private static void ResumeFromVote()
+    {
+        ResumeEmergencyPause(null, "The player resume vote passed", announce: true);
+    }
+
+    private static void HandleAdminResume(Player player)
+    {
+        if (!IsMuteModResumeAuthorized(player))
+        {
+            SendError(player, "Only MuteMod admins or moderators can use /adminresume.");
+            return;
+        }
+
+        ResumeEmergencyPause(player, $"{player.Username} resumed the game", announce: true);
+    }
+
+    private static bool IsMuteModResumeAuthorized(Player player)
+    {
+        if (!IsMuteModLoaded())
+        {
+            LogMissingMuteModCommand();
+            return false;
+        }
+
+        if (CompanionAdmin.IsListed(player))
+        {
+            return true;
+        }
+
+        return LoadMuteModModeratorIds().Contains(player.SteamId);
+    }
+
+    private static bool IsMuteModLoaded()
+    {
+        if (HasRegisteredMuteModResumeCommand())
+        {
+            return true;
+        }
+
+        foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            string? name = assembly.GetName().Name;
+            if (name != null && name.IndexOf("MuteMod", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasRegisteredMuteModResumeCommand()
+    {
+        ChatCommandRouter? router = FindSelectedGameModeChatCommands();
+        if (router == null || ChatCommandsByNameField == null)
+        {
+            return false;
+        }
+
+        return ChatCommandsByNameField.GetValue(router) is IDictionary commands &&
+               commands.Contains(MuteModResumeCommand) &&
+               commands[MuteModResumeCommand] is ChatCommand;
+    }
+
+    private static HashSet<string> LoadMuteModModeratorIds()
+    {
+        string path = Path.Combine(ServerFileSystemPaths.GetConfigDirectoryPath(), MuteModConfigFileName);
+        DateTime lastWriteUtc;
+        try
+        {
+            lastWriteUtc = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : default;
+        }
+        catch
+        {
+            lastWriteUtc = default;
+        }
+
+        if (muteModConfigLoaded && lastWriteUtc == muteModConfigLastWriteUtc)
+        {
+            return muteModModeratorIds;
+        }
+
+        muteModConfigLoaded = true;
+        muteModConfigLastWriteUtc = lastWriteUtc;
+        muteModModeratorIds.Clear();
+
+        if (lastWriteUtc == default)
+        {
+            return muteModModeratorIds;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return muteModModeratorIds;
+            }
+
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "ModIds", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(property.Name, "ModeratorIds", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (property.Value.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (JsonElement id in property.Value.EnumerateArray())
+                {
+                    string value = id.ValueKind == JsonValueKind.String
+                        ? id.GetString() ?? string.Empty
+                        : id.GetRawText();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        muteModModeratorIds.Add(value.Trim());
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            Plugin.LogError($"Failed to read {MuteModConfigFileName}: {exception.Message}");
+        }
+
+        return muteModModeratorIds;
+    }
+
+    private static ChatCommandRouter? FindSelectedGameModeChatCommands()
+    {
+        GameModeManager? gameModeManager = UnityEngine.Object.FindFirstObjectByType<GameModeManager>();
+        if (!gameModeManager || GameModeSelectedGameModeField == null)
+        {
+            return null;
+        }
+
+        object? selectedGameMode = GameModeSelectedGameModeField.GetValue(gameModeManager);
+        if (selectedGameMode == null)
+        {
+            return null;
+        }
+
+        Type? type = selectedGameMode.GetType();
+        while (type != null)
+        {
+            PropertyInfo? property = type.GetProperty(
+                "ChatCommands",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            if (property != null)
+            {
+                return property.GetValue(selectedGameMode) as ChatCommandRouter;
+            }
+
+            type = type.BaseType;
+        }
+
+        return null;
+    }
+
+    private static void LogMissingMuteModCommand()
+    {
+        if (missingMuteModCommandLogged)
+        {
+            return;
+        }
+
+        missingMuteModCommandLogged = true;
+        Plugin.LogError(
+            "MuteMod /resumeall was not found. /adminresume and /adresume remain restricted until MuteMod is loaded.");
+    }
+
+    private static void ResumeEmergencyPause(Player? initiator, string message, bool announce)
+    {
+        if (!emergencyPauseActive)
+        {
+            return;
+        }
+
+        try
+        {
+            RestoreFrozenObjects();
+            pausedGameManager?.Server_StartTicking();
+            FindVoteManager()?.Server_CancelVotes(ResumeVoteName);
+            emergencyPauseActive = false;
+            pausedGameManager = null;
+
+            if (announce)
+            {
+                BroadcastMessage(message);
+            }
+        }
+        catch (Exception exception)
+        {
+            Plugin.LogError($"Failed to resume after goalie disconnect pause: {exception}");
+        }
+    }
+
+    private static GameManager? FindGameManager()
+    {
+        return UnityEngine.Object.FindFirstObjectByType<GameManager>();
+    }
+
+    private static VoteManager? FindVoteManager()
+    {
+        return UnityEngine.Object.FindFirstObjectByType<VoteManager>();
+    }
+
+    private static ChatManager? FindChatManager()
+    {
+        return UnityEngine.Object.FindFirstObjectByType<ChatManager>();
+    }
+
+    private static void BroadcastMessage(string message)
+    {
+        ChatManager? chatManager = FindChatManager();
+        if (chatManager && NetworkManager.Singleton?.IsServer == true)
+        {
+            chatManager.Server_BroadcastChatMessage(message, "#b8b8b8");
+        }
+    }
+
+    private static void SendError(Player player, string message)
+    {
+        ChatManager? chatManager = FindChatManager();
+        if (chatManager && player)
+        {
+            chatManager.Server_SendErrorMessage(message, player.OwnerClientId);
+        }
+    }
+
+    private static void SendVoteResult(Player player, VoteCastResult result)
+    {
+        switch (result)
+        {
+            case VoteCastResult.VoteNotFound:
+                SendError(player, "The goalie resume vote is no longer active.");
+                break;
+            case VoteCastResult.NotEligible:
+                SendError(player, "You are not eligible to vote on resuming the game.");
+                break;
+            case VoteCastResult.AlreadyVoted:
+                SendError(player, "You have already voted on resuming the game.");
+                break;
+        }
+    }
+
+    [HarmonyPatch(typeof(ChatCommandRouter), nameof(ChatCommandRouter.Route))]
+    private static class GoalieDisconnectPauseCommandPatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(Player player, string name, string[] args)
+        {
+            if (!emergencyPauseActive || !player)
+            {
+                return true;
+            }
+
+            if (string.Equals(name, "/adminresume", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "/adresume", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleAdminResume(player);
+                return false;
+            }
+
+            if (string.Equals(name, "/resume", StringComparison.OrdinalIgnoreCase) && args.Length == 0)
+            {
+                HandleResumeVote(player);
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    private readonly struct FrozenRigidbody
+    {
+        public FrozenRigidbody(
+            Rigidbody rigidbody,
+            RigidbodyConstraints constraints,
+            Vector3 linearVelocity,
+            Vector3 angularVelocity)
+        {
+            Rigidbody = rigidbody;
+            Constraints = constraints;
+            LinearVelocity = linearVelocity;
+            AngularVelocity = angularVelocity;
+        }
+
+        public Rigidbody Rigidbody { get; }
+        public RigidbodyConstraints Constraints { get; }
+        public Vector3 LinearVelocity { get; }
+        public Vector3 AngularVelocity { get; }
+    }
+}

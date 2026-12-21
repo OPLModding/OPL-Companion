@@ -132,7 +132,7 @@ The active cup remains visible through game-phase changes until it is toggled of
 
 ## Build
 
-Build from the repository root with a .NET SDK and a B1572.4 Puck client installation. The project targets .NET Framework 4.8 and uses the assemblies included with Puck.
+Build from the repository root with a .NET SDK and a B1692 Puck client installation. The project targets .NET Framework 4.8 and uses the assemblies included with Puck.
 
 ```powershell
 dotnet build OPLServerBanners.csproj -c TrophyCommands
@@ -140,7 +140,7 @@ dotnet build OPLServerBanners.csproj -c TrophyCommands
 
 Use `-c Release` in place of `-c TrophyCommands` to build with cup commands disabled. If Puck is installed outside the default Windows Steam library, append `-p:PuckInstallDir="<Puck install directory>"`.
 
-The DLL and accompanying files are written to the build output directory. To also install them, append `-p:DeployOnBuild=true` and `-p:CompanionPluginDir="<path to Plugins/OPLServerBanners>"`. The build creates the `B1572/` subfolder there.
+The DLL and accompanying files are written to the build output directory. To also install them, append `-p:DeployOnBuild=true` and `-p:CompanionPluginDir="<path to Plugins/OPLServerBanners>"`. The build creates the `B1692/` subfolder there. Override it with `-p:PuckBuild="<build folder>"` when targeting another Puck build.
 
 The integrated goalie speed cap is configured in `serverconfig.json`:
 
@@ -154,22 +154,41 @@ The integrated goalie speed cap is configured in `serverconfig.json`:
 
 When an older `serverconfig.json` is loaded, OPL upgrades it in place by adding only missing settings and preserving existing values and unknown properties. The patch is applied on both the dedicated server and client. Remove the standalone `GoalieSpeedCap.dll` before enabling this integrated version so the movement and dash methods are not patched twice.
 
+## Goalie disconnect pause
+
+The optional goalie disconnect pause is disabled by default. Enable it in `serverconfig.json`:
+
+```json
+"goalieDisconnectPause": {
+  "enabled": true
+}
+```
+
+During active play, a disconnecting live goalie pauses the game clock and freezes live players, sticks, and pucks. Their rigidbody constraints and linear/angular velocities are restored when play resumes. The pause is resolved by either:
+
+| Command | Permission | Behaviour |
+| --- | --- | --- |
+| `/adminresume` or `/adresume` | MuteMod Admin/Moderator | Immediately resumes the game. |
+| `/resume` | All connected players | Starts or casts the native player vote to resume. |
+
+The admin aliases require MuteMod to be loaded. Puck server admins recognized by MuteMod and Steam IDs in MuteMod's `ModIds`/`ModeratorIds` configuration are accepted; OPL does not grant access to unrelated mod roles. After a pause is resolved, the next goalie disconnect during active play can trigger a new pause.
+
 ## Install
 
-For local plugin installation, use `Plugins/OPLServerBanners/B1572/` within the Puck client or dedicated-server directory. The same DLL runs on both. The build includes these shared files:
+For local plugin installation, use `Plugins/OPLServerBanners/B1692/` within the Puck client or dedicated-server directory. The same DLL runs on both. The build includes these shared files:
 
 ```text
-B1572/
+B1692/
   OPLServerBanners.dll
   serverconfig.json
   MessageBoard/
 ```
 
-On the client, also install `SydneyTLANArena.json`, `TLANArena_Defaults.json`, and the OPL Arena `AssetBundles/` directory beside the DLL. Dedicated servers can omit all three. For the `TrophyCommands` build, also install `Assets/Trophies/s4_trophies` under `B1572/` on both the client and server.
+On the client, also install `SydneyTLANArena.json`, `TLANArena_Defaults.json`, and the OPL Arena `AssetBundles/` directory beside the DLL. Dedicated servers can omit all three. For the `TrophyCommands` build, also install `Assets/Trophies/s4_trophies` under `B1692/` on both the client and server.
 
 Restart Puck or the dedicated server after updating the plugin. Servers using the Steam Workshop version must also receive the updated Workshop build.
 
-Companion stores its writable `serverconfig.json` and `SydneyTLANArena.json` in `config/OPLServerBanners/` under the game directory. If a file is missing, Companion first looks for an existing copy in the plugin folder one level above `B1572/`. Clients also check the root of the Companion Workshop item. If no existing copy is found, Companion uses the packaged default. The message board uses the game-root `MessageBoard/` directory.
+Companion stores its writable `serverconfig.json` and `SydneyTLANArena.json` in `config/OPLServerBanners/` under the game directory. If a file is missing, Companion first looks for an existing copy in the plugin folder one level above `B1692/`. Clients also check the root of the Companion Workshop item. If no existing copy is found, Companion uses the packaged default. The message board uses the game-root `MessageBoard/` directory.
 
 ### Steam Workshop client installation
 
@@ -184,7 +203,7 @@ If both a local copy and the Workshop copy are present, Companion detects the
 second assembly path and makes that instance a no-op, preventing duplicate
 Harmony patches and duplicate arena effects.
 
-When packaging Companion for the Workshop, place the `B1572/` directory at the root of the item.
+When packaging Companion for the Workshop, place the `B1692/` directory at the root of the item.
 
 ### Testing an unpublished build
 

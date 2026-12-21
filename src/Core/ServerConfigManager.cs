@@ -26,6 +26,9 @@ public sealed class ServerBannerConfig
     [JsonPropertyName("goalieSpeedCap")]
     public GoalieSpeedCapSettings GoalieSpeedCap { get; set; } = new();
 
+    [JsonPropertyName("goalieDisconnectPause")]
+    public GoalieDisconnectPauseSettings GoalieDisconnectPause { get; set; } = new();
+
     [JsonPropertyName("servers")]
     public List<ServerBannerEntry> Servers { get; set; } = new();
 }
@@ -39,9 +42,15 @@ public sealed class ServerBannerEntry
     public string Endpoint { get; set; } = string.Empty;
 }
 
+public sealed class GoalieDisconnectPauseSettings
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; set; } = false;
+}
+
 public static class ServerConfigManager
 {
-    public const int CurrentConfigVersion = 2;
+    public const int CurrentConfigVersion = 3;
 
     private const string ConfigFileName = "serverconfig.json";
     private const string ToasterBannerSignature = "<color=orange>Toaster's Rink</color>";
@@ -60,6 +69,7 @@ public static class ServerConfigManager
     private static bool _requireWorkshopModForClients = true;
     private static bool _competitiveSkatingAdminPanelEnabled = true;
     private static GoalieSpeedCapSettings _goalieSpeedCap = new();
+    private static GoalieDisconnectPauseSettings _goalieDisconnectPause = new();
 
     public static bool? LegacyApplySkatingConfigOnStartup
     {
@@ -113,6 +123,19 @@ public static class ServerConfigManager
         }
     }
 
+    public static GoalieDisconnectPauseSettings GoalieDisconnectPause
+    {
+        get
+        {
+            if (!_loaded)
+            {
+                Load();
+            }
+
+            return _goalieDisconnectPause;
+        }
+    }
+
     public static void Load()
     {
         var configPath = GetConfigPath();
@@ -123,6 +146,7 @@ public static class ServerConfigManager
         _competitiveSkatingAdminPanelEnabled = config.CompetitiveSkatingAdminPanelEnabled;
         _legacyApplySkatingConfigOnStartup = config.ApplySkatingConfigOnStartup;
         _goalieSpeedCap = config.GoalieSpeedCap ?? new GoalieSpeedCapSettings();
+        _goalieDisconnectPause = config.GoalieDisconnectPause ?? new GoalieDisconnectPauseSettings();
         foreach (var entry in config.Servers)
         {
             if (!entry.Enabled || string.IsNullOrWhiteSpace(entry.Endpoint))
@@ -137,6 +161,7 @@ public static class ServerConfigManager
         _loaded = true;
         Plugin.Log($"Loaded banner config for {EntriesByEndpoint.Count} servers from {configPath}.");
         Plugin.Log($"Goalie speed cap: {(_goalieSpeedCap.Enabled ? "enabled" : "disabled")}, max speed {_goalieSpeedCap.MaxSpeed:0.###}.");
+        Plugin.Log($"Goalie disconnect pause: {(_goalieDisconnectPause.Enabled ? "enabled" : "disabled")}.");
     }
 
     public static bool TryGetEntry(EndPoint endPoint, out ServerBannerEntry entry)
@@ -284,6 +309,26 @@ public static class ServerConfigManager
                         properties[goaliePropertyName] = SerializeToJsonElement(goalieProperties);
                         migrated = true;
                     }
+                }
+            }
+
+            if (!TryFindProperty(properties, "goalieDisconnectPause", out var disconnectPausePropertyName, out var disconnectPauseValue))
+            {
+                properties["goalieDisconnectPause"] = SerializeToJsonElement(new GoalieDisconnectPauseSettings());
+                migrated = true;
+            }
+            else if (disconnectPauseValue.ValueKind == JsonValueKind.Object)
+            {
+                var disconnectPauseProperties = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                    disconnectPauseValue.GetRawText(),
+                    JsonOptions);
+
+                if (disconnectPauseProperties != null &&
+                    !TryFindProperty(disconnectPauseProperties, "enabled", out _, out _))
+                {
+                    disconnectPauseProperties["enabled"] = SerializeToJsonElement(false);
+                    properties[disconnectPausePropertyName] = SerializeToJsonElement(disconnectPauseProperties);
+                    migrated = true;
                 }
             }
 
