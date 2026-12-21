@@ -173,6 +173,10 @@ During active play, a disconnecting live goalie pauses the game clock and freeze
 
 The admin aliases require MuteMod to be loaded. Puck server admins recognized by MuteMod and Steam IDs in MuteMod's `ModIds`/`ModeratorIds` configuration are accepted; OPL does not grant access to unrelated mod roles. After a pause is resolved, the next goalie disconnect during active play can trigger a new pause.
 
+Companion 1.4.1 detects goalie departure before Puck B1692 removes the player and clears their role. It logs pause activation and resumption to the server log. Server shutdown does not trigger this pause.
+
+Run the controller regression checks with `dotnet run --project tests/GoalieDisconnectPause.Tests.csproj -c Release`. These use B1692 lifecycle doubles to check departure ordering, configuration and phase restrictions, momentum restoration, resume commands, and subsequent disconnects; live Unity physics and MuteMod integration still require an in-game check.
+
 ## Install
 
 For local plugin installation, use `Plugins/OPLServerBanners/B1692/` within the Puck client or dedicated-server directory. The same DLL runs on both. The build includes these shared files:

@@ -6,7 +6,7 @@
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <Version>1.3.0</Version>
+    <Version>1.4.1</Version>
     <PackageId>OPLServerBanners</PackageId>
     <Authors>GWA</Authors>
     <Company>GWA</Company>
@@ -37,6 +37,7 @@
     <Compile Remove="_puck_decompiled_input_temp\**" />
     <Compile Remove="_puck_*.cs" />
     <Compile Remove="**\WarmupObstacle*.cs" />
+    <Compile Remove="tests\**\*.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(EnableTrophyCommands)' != 'true'">

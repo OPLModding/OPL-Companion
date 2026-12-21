@@ -65,6 +65,7 @@ internal static class GoalieDisconnectPauseServer
 
     public static void ApplyPatches(Harmony harmony)
     {
+        harmony.CreateClassProcessor(typeof(GoalieDeparturePatch)).Patch();
         harmony.CreateClassProcessor(typeof(GoalieDisconnectPauseCommandPatch)).Patch();
     }
 
@@ -98,8 +99,28 @@ internal static class GoalieDisconnectPauseServer
         Player? player = PlayerRegistry.GetPlayerByClientId(message.ClientId);
         bool wasGoalie = knownGoalieClientIds.Contains(message.ClientId) || IsLiveGoalie(player);
         knownGoalieClientIds.Remove(message.ClientId);
+        TryPauseForDeparture(player, message.ClientId, wasGoalie);
+    }
 
-        if (!wasGoalie || !ServerConfigManager.GoalieDisconnectPause.Enabled || emergencyPauseActive)
+    private static void OnPlayerLeaving(Player player)
+    {
+        if (!player || player.IsReplay || player.IsBot)
+        {
+            return;
+        }
+
+        ulong clientId = player.OwnerClientId;
+        bool wasGoalie = knownGoalieClientIds.Contains(clientId) || IsLiveGoalie(player);
+        knownGoalieClientIds.Remove(clientId);
+        TryPauseForDeparture(player, clientId, wasGoalie);
+    }
+
+    private static void TryPauseForDeparture(Player? player, ulong clientId, bool wasGoalie)
+    {
+        NetworkManager? networkManager = NetworkManager.Singleton;
+        if (!isInitialized || networkManager == null || !networkManager.IsServer ||
+            networkManager.ShutdownInProgress || !wasGoalie ||
+            !ServerConfigManager.GoalieDisconnectPause.Enabled || emergencyPauseActive)
         {
             return;
         }
@@ -110,7 +131,7 @@ internal static class GoalieDisconnectPauseServer
             return;
         }
 
-        PauseForGoalieDisconnect(gameManager, player, message.ClientId);
+        PauseForGoalieDisconnect(gameManager, player, clientId);
     }
 
     private static void PauseForGoalieDisconnect(GameManager gameManager, Player? goalie, ulong clientId)
@@ -124,6 +145,9 @@ internal static class GoalieDisconnectPauseServer
             FreezeLiveObjectsNotAlreadyTracked();
             emergencyPauseActive = true;
 
+            Plugin.Log($"Goalie disconnect pause activated for client {clientId}; " +
+                       $"phase={gameManager.Phase}, frozen rigidbodies={frozenRigidbodies.Count}.");
+
             string goalieName = goalie && !string.IsNullOrWhiteSpace(goalie.Username)
                 ? goalie.Username
                 : $"client {clientId}";
@@ -132,6 +156,7 @@ internal static class GoalieDisconnectPauseServer
         }
         catch (Exception exception)
         {
+            emergencyPauseActive = false;
             RestoreFrozenObjects();
             pausedGameManager = null;
             gameManager.Server_StartTicking();
@@ -166,7 +191,7 @@ internal static class GoalieDisconnectPauseServer
 
     private static bool IsLiveGoalie(Player? player)
     {
-        return player && !player.IsReplay && player.Role == PlayerRole.Goalie &&
+        return player && !player.IsReplay && !player.IsBot && player.Role == PlayerRole.Goalie &&
                (player.Team == PlayerTeam.Blue || player.Team == PlayerTeam.Red);
     }
 
@@ -407,7 +432,7 @@ internal static class GoalieDisconnectPauseServer
 
     private static ChatCommandRouter? FindSelectedGameModeChatCommands()
     {
-        GameModeManager? gameModeManager = UnityEngine.Object.FindFirstObjectByType<GameModeManager>();
+        GameModeManager? gameModeManager = UnityEngine.Object.FindAnyObjectByType<GameModeManager>();
         if (!gameModeManager || GameModeSelectedGameModeField == null)
         {
             return null;
@@ -462,6 +487,7 @@ internal static class GoalieDisconnectPauseServer
             FindVoteManager()?.Server_CancelVotes(ResumeVoteName);
             emergencyPauseActive = false;
             pausedGameManager = null;
+            Plugin.Log($"Goalie disconnect pause resolved: {message}.");
 
             if (announce)
             {
@@ -476,17 +502,17 @@ internal static class GoalieDisconnectPauseServer
 
     private static GameManager? FindGameManager()
     {
-        return UnityEngine.Object.FindFirstObjectByType<GameManager>();
+        return UnityEngine.Object.FindAnyObjectByType<GameManager>();
     }
 
     private static VoteManager? FindVoteManager()
     {
-        return UnityEngine.Object.FindFirstObjectByType<VoteManager>();
+        return UnityEngine.Object.FindAnyObjectByType<VoteManager>();
     }
 
     private static ChatManager? FindChatManager()
     {
-        return UnityEngine.Object.FindFirstObjectByType<ChatManager>();
+        return UnityEngine.Object.FindAnyObjectByType<ChatManager>();
     }
 
     private static void BroadcastMessage(string message)
@@ -520,6 +546,28 @@ internal static class GoalieDisconnectPauseServer
             case VoteCastResult.AlreadyVoted:
                 SendError(player, "You have already voted on resuming the game.");
                 break;
+        }
+    }
+
+    // B1692 removes the player from PlayerRegistry and unclaims their position
+    // (resetting Role to None) before ClientDisconnectedFromServer is emitted.
+    // Capture the role and stop play before that cleanup starts. A PlayerBody
+    // despawn is not sufficient: it also happens on normal phase/role changes.
+    [HarmonyPatch(typeof(Player), nameof(Player.OnNetworkDespawn))]
+    private static class GoalieDeparturePatch
+    {
+        [HarmonyPrefix]
+        [HarmonyPriority(Priority.First)]
+        private static void Prefix(Player __instance)
+        {
+            try
+            {
+                OnPlayerLeaving(__instance);
+            }
+            catch (Exception exception)
+            {
+                Plugin.LogError($"Goalie departure detection failed: {exception}");
+            }
         }
     }
 

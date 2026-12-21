@@ -11,7 +11,7 @@ namespace OPLServerBanners;
 public sealed class Plugin : IPuckPlugin
 {
     public const string ModName = "OPLServerBanners";
-    public const string ModVersion = "1.4.0";
+    public const string ModVersion = "1.4.1";
     public const string ModGuid = "doma.oplserverbanners";
 
     private static readonly Harmony Harmony = new(ModGuid);
