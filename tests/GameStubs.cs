@@ -157,7 +157,7 @@ public class ChatManager : UnityEngine.Object
 {
     public readonly List<string> Messages = new();
     public readonly List<string> Errors = new();
-    public void Server_BroadcastChatMessage(string message, string color) => Messages.Add(message);
+    public void Server_BroadcastChatMessage(string message, string? color = null) => Messages.Add(message);
     public void Server_SendErrorMessage(string message, ulong clientId) => Errors.Add(message);
 }
 public enum VoteCastResult { Cast, VoteNotFound, NotEligible, AlreadyVoted }
@@ -193,6 +193,8 @@ public static class VoteRegistry
 }
 public readonly record struct PlayerGameStateChanged(Player Player);
 public readonly record struct PlayerSpawned(Player Player);
+public readonly record struct PlayerBodySpawned(PlayerBody PlayerBody);
+public readonly record struct StickSpawned(Stick Stick);
 public readonly record struct PlayerDespawned(Player Player);
 public readonly record struct ClientDisconnectedFromServer(ulong ClientId);
 public static class EventManager

@@ -15,6 +15,8 @@ internal static class GoalieDisconnectPauseServer
     private const string ResumeVoteName = "opl_goalie_resume";
     private const string MuteModResumeCommand = "/resumeall";
     private const string MuteModConfigFileName = "mutemod.json";
+    private const string MessagePrefix = "<color=orange><b>OPL Companion</b></color>";
+    private const string GoalieDisconnectMessage = "Goalie Disconnected. Vote /resume to unfreeze game";
 
     private static readonly FieldInfo GameModeSelectedGameModeField =
         AccessTools.Field(typeof(GameModeManager), "selectedGameMode");
@@ -28,6 +30,10 @@ internal static class GoalieDisconnectPauseServer
 
     private static bool isInitialized;
     private static bool emergencyPauseActive;
+    private static bool resumeCountdownActive;
+    private static DateTime resumeCountdownEndUtc;
+    private static int lastAnnouncedCountdownSecond;
+    private static string resumeCountdownReason = string.Empty;
     private static GameManager? pausedGameManager;
     private static bool missingMuteModCommandLogged;
     private static bool muteModConfigLoaded;
@@ -43,6 +49,8 @@ internal static class GoalieDisconnectPauseServer
         eventListener.Subscribe<ClientDisconnectedFromServer>(OnClientDisconnectedFromServer);
         eventListener.Subscribe<PlayerGameStateChanged>(OnPlayerGameStateChanged);
         eventListener.Subscribe<PlayerSpawned>(OnPlayerSpawned);
+        eventListener.Subscribe<PlayerBodySpawned>(OnPlayerBodySpawned);
+        eventListener.Subscribe<StickSpawned>(OnStickSpawned);
     }
 
     public static void Shutdown()
@@ -51,6 +59,7 @@ internal static class GoalieDisconnectPauseServer
         eventListener?.Dispose();
         eventListener = null;
         knownGoalieClientIds.Clear();
+        resumeCountdownActive = false;
         muteModModeratorIds.Clear();
         muteModConfigLoaded = false;
         muteModConfigLastWriteUtc = default;
@@ -69,7 +78,9 @@ internal static class GoalieDisconnectPauseServer
         harmony.CreateClassProcessor(typeof(GoalieDisconnectPauseCommandPatch)).Patch();
     }
 
-    public static void Tick()
+    public static void Tick() => Tick(DateTime.UtcNow);
+
+    internal static void Tick(DateTime utcNow)
     {
         if (!isInitialized || NetworkManager.Singleton?.IsServer != true)
         {
@@ -81,12 +92,33 @@ internal static class GoalieDisconnectPauseServer
         if (emergencyPauseActive)
         {
             FreezeLiveObjectsNotAlreadyTracked();
+            AdvanceResumeCountdown(utcNow);
         }
     }
 
     private static void OnPlayerSpawned(PlayerSpawned message)
     {
         UpdateKnownGoalie(message.Player);
+        if (emergencyPauseActive)
+        {
+            FreezeLiveObjectsNotAlreadyTracked();
+        }
+    }
+
+    private static void OnPlayerBodySpawned(PlayerBodySpawned message)
+    {
+        if (emergencyPauseActive && message.PlayerBody && message.PlayerBody.Player && !message.PlayerBody.Player.IsReplay)
+        {
+            CaptureAndFreeze(message.PlayerBody.Rigidbody);
+        }
+    }
+
+    private static void OnStickSpawned(StickSpawned message)
+    {
+        if (emergencyPauseActive && message.Stick && message.Stick.Player && !message.Stick.Player.IsReplay)
+        {
+            CaptureAndFreeze(message.Stick.Rigidbody);
+        }
     }
 
     private static void OnPlayerGameStateChanged(PlayerGameStateChanged message)
@@ -148,11 +180,7 @@ internal static class GoalieDisconnectPauseServer
             Plugin.Log($"Goalie disconnect pause activated for client {clientId}; " +
                        $"phase={gameManager.Phase}, frozen rigidbodies={frozenRigidbodies.Count}.");
 
-            string goalieName = goalie && !string.IsNullOrWhiteSpace(goalie.Username)
-                ? goalie.Username
-                : $"client {clientId}";
-            BroadcastMessage(
-                $"Goalie {goalieName} disconnected. Game paused. Admins/mods: /adminresume. Players: /resume to vote.");
+            BroadcastMessage(GoalieDisconnectMessage);
         }
         catch (Exception exception)
         {
@@ -274,6 +302,12 @@ internal static class GoalieDisconnectPauseServer
             return;
         }
 
+        if (resumeCountdownActive)
+        {
+            SendError(player, "The resume countdown is already underway.");
+            return;
+        }
+
         VoteManager? voteManager = FindVoteManager();
         if (voteManager == null)
         {
@@ -300,18 +334,63 @@ internal static class GoalieDisconnectPauseServer
 
     private static void ResumeFromVote()
     {
-        ResumeEmergencyPause(null, "The player resume vote passed", announce: true);
+        StartResumeCountdown("The player resume vote passed");
     }
 
     private static void HandleAdminResume(Player player)
     {
+        if (resumeCountdownActive)
+        {
+            SendError(player, "The resume countdown is already underway.");
+            return;
+        }
+
         if (!IsMuteModResumeAuthorized(player))
         {
             SendError(player, "Only MuteMod admins or moderators can use /adminresume.");
             return;
         }
 
-        ResumeEmergencyPause(player, $"{player.Username} resumed the game", announce: true);
+        StartResumeCountdown($"{player.Username} resumed the game");
+    }
+
+    private static void StartResumeCountdown(string reason)
+    {
+        if (!emergencyPauseActive || resumeCountdownActive)
+        {
+            return;
+        }
+
+        FindVoteManager()?.Server_CancelVotes(ResumeVoteName);
+        resumeCountdownActive = true;
+        resumeCountdownEndUtc = DateTime.UtcNow.AddSeconds(3);
+        lastAnnouncedCountdownSecond = 3;
+        resumeCountdownReason = reason;
+        BroadcastMessage("<b>3</b>");
+    }
+
+    private static void AdvanceResumeCountdown(DateTime utcNow)
+    {
+        if (!resumeCountdownActive)
+        {
+            return;
+        }
+
+        int remaining = (int)Math.Ceiling((resumeCountdownEndUtc - utcNow).TotalSeconds);
+        if (remaining <= 0)
+        {
+            string reason = resumeCountdownReason;
+            ResumeEmergencyPause(null, reason, announce: false);
+            if (!emergencyPauseActive)
+            {
+                BroadcastMessage("<b>Go</b>!");
+            }
+        }
+        else if (remaining < lastAnnouncedCountdownSecond)
+        {
+            lastAnnouncedCountdownSecond = remaining;
+            BroadcastMessage($"<b>{remaining}</b>");
+        }
     }
 
     private static bool IsMuteModResumeAuthorized(Player player)
@@ -486,6 +565,8 @@ internal static class GoalieDisconnectPauseServer
             pausedGameManager?.Server_StartTicking();
             FindVoteManager()?.Server_CancelVotes(ResumeVoteName);
             emergencyPauseActive = false;
+            resumeCountdownActive = false;
+            resumeCountdownReason = string.Empty;
             pausedGameManager = null;
             Plugin.Log($"Goalie disconnect pause resolved: {message}.");
 
@@ -520,7 +601,7 @@ internal static class GoalieDisconnectPauseServer
         ChatManager? chatManager = FindChatManager();
         if (chatManager && NetworkManager.Singleton?.IsServer == true)
         {
-            chatManager.Server_BroadcastChatMessage(message, "#b8b8b8");
+            chatManager.Server_BroadcastChatMessage($"{MessagePrefix} {message}");
         }
     }
 

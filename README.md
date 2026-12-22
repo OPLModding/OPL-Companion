@@ -164,16 +164,16 @@ The optional goalie disconnect pause is disabled by default. Enable it in `serve
 }
 ```
 
-During active play, a disconnecting live goalie pauses the game clock and freezes live players, sticks, and pucks. Their rigidbody constraints and linear/angular velocities are restored when play resumes. The pause is resolved by either:
+During active play, a disconnecting live goalie pauses the game clock and freezes live players, sticks, and pucks. Players who join during the pause can spawn; their bodies and sticks freeze as soon as they spawn. Their rigidbody constraints and linear/angular velocities are restored when play resumes. The server broadcasts `Goalie Disconnected. Vote /resume to unfreeze game` with the orange Companion prefix. The pause is resolved by either:
 
 | Command | Permission | Behaviour |
 | --- | --- | --- |
-| `/adminresume` or `/adresume` | MuteMod Admin/Moderator | Immediately resumes the game. |
+| `/adminresume` or `/adresume` | MuteMod Admin/Moderator | Starts the three-second resume countdown. |
 | `/resume` | All connected players | Starts or casts the native player vote to resume. |
 
-The admin aliases require MuteMod to be loaded. Puck server admins recognized by MuteMod and Steam IDs in MuteMod's `ModIds`/`ModeratorIds` configuration are accepted; OPL does not grant access to unrelated mod roles. After a pause is resolved, the next goalie disconnect during active play can trigger a new pause.
+The admin aliases require MuteMod to be loaded. Puck server admins recognized by MuteMod and Steam IDs in MuteMod's `ModIds`/`ModeratorIds` configuration are accepted; OPL does not grant access to unrelated mod roles. Both admin resume and a successful player vote show `3`, `2`, `1`, `Go!` in chat. Players, sticks, pucks and the clock stay frozen until `Go!`. After a pause is resolved, the next goalie disconnect during active play can trigger a new pause.
 
-Companion 1.4.1 detects goalie departure before Puck B1692 removes the player and clears their role. It logs pause activation and resumption to the server log. Server shutdown does not trigger this pause.
+Companion 1.4.2 detects goalie departure before Puck B1692 removes the player and clears their role. It logs pause activation and resumption to the server log. Server shutdown does not trigger this pause.
 
 Run the controller regression checks with `dotnet run --project tests/GoalieDisconnectPause.Tests.csproj -c Release`. These use B1692 lifecycle doubles to check departure ordering, configuration and phase restrictions, momentum restoration, resume commands, and subsequent disconnects; live Unity physics and MuteMod integration still require an in-game check.
 
