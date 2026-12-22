@@ -16,7 +16,7 @@ internal static class GoalieDisconnectPauseServer
     private const string MuteModResumeCommand = "/resumeall";
     private const string MuteModConfigFileName = "mutemod.json";
     private const string MessagePrefix = "<color=orange><b>OPL Companion</b></color>";
-    private const string GoalieDisconnectMessage = "Goalie Disconnected. Vote /resume to unfreeze game";
+    private const string GoalieDisconnectMessage = "Goalie Disconnected. Vote /unpause to unfreeze game";
 
     private static readonly FieldInfo GameModeSelectedGameModeField =
         AccessTools.Field(typeof(GameModeManager), "selectedGameMode");
@@ -75,6 +75,7 @@ internal static class GoalieDisconnectPauseServer
     public static void ApplyPatches(Harmony harmony)
     {
         harmony.CreateClassProcessor(typeof(GoalieDeparturePatch)).Patch();
+        harmony.CreateClassProcessor(typeof(FrozenStickUpdatePatch)).Patch();
         harmony.CreateClassProcessor(typeof(GoalieDisconnectPauseCommandPatch)).Patch();
     }
 
@@ -262,6 +263,8 @@ internal static class GoalieDisconnectPauseServer
             rigidbody.constraints,
             rigidbody.linearVelocity,
             rigidbody.angularVelocity));
+        rigidbody.linearVelocity = Vector3.zero;
+        rigidbody.angularVelocity = Vector3.zero;
         rigidbody.constraints = RigidbodyConstraints.FreezeAll;
     }
 
@@ -324,7 +327,7 @@ internal static class GoalieDisconnectPauseServer
         VoteProposal proposal = new VoteProposal(
             ResumeVoteName,
             "Resume game",
-            "use /resume to vote",
+            "use /unpause to vote",
             "Resume the game?",
             new[] { PlayerTeam.None, PlayerTeam.Blue, PlayerTeam.Red, PlayerTeam.Spectator },
             ResumeFromVote);
@@ -347,7 +350,7 @@ internal static class GoalieDisconnectPauseServer
 
         if (!IsMuteModResumeAuthorized(player))
         {
-            SendError(player, "Only MuteMod admins or moderators can use /adminresume.");
+            SendError(player, "Only MuteMod admins or moderators can use /adminunpause.");
             return;
         }
 
@@ -549,7 +552,7 @@ internal static class GoalieDisconnectPauseServer
 
         missingMuteModCommandLogged = true;
         Plugin.LogError(
-            "MuteMod /resumeall was not found. /adminresume and /adresume remain restricted until MuteMod is loaded.");
+            "MuteMod /resumeall was not found. /adminunpause and /adunpause remain restricted until MuteMod is loaded.");
     }
 
     private static void ResumeEmergencyPause(Player? initiator, string message, bool announce)
@@ -652,6 +655,16 @@ internal static class GoalieDisconnectPauseServer
         }
     }
 
+    // Stick.FixedUpdate calls Rigidbody.MoveRotation and updates the blade even
+    // when its Rigidbody has FreezeAll constraints. Keep its server pose fixed
+    // until the same countdown that restores the other frozen bodies finishes.
+    [HarmonyPatch(typeof(Stick), "FixedUpdate")]
+    private static class FrozenStickUpdatePatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix() => !emergencyPauseActive || NetworkManager.Singleton?.IsServer != true;
+    }
+
     [HarmonyPatch(typeof(ChatCommandRouter), nameof(ChatCommandRouter.Route))]
     private static class GoalieDisconnectPauseCommandPatch
     {
@@ -663,16 +676,24 @@ internal static class GoalieDisconnectPauseServer
                 return true;
             }
 
-            if (string.Equals(name, "/adminresume", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "/adresume", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(name, "/adminunpause", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "/adunpause", StringComparison.OrdinalIgnoreCase))
             {
                 HandleAdminResume(player);
                 return false;
             }
 
-            if (string.Equals(name, "/resume", StringComparison.OrdinalIgnoreCase) && args.Length == 0)
+            if (string.Equals(name, "/unpause", StringComparison.OrdinalIgnoreCase) && args.Length == 0)
             {
                 HandleResumeVote(player);
+                return false;
+            }
+
+            if (string.Equals(name, "/resume", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "/adminresume", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "/adresume", StringComparison.OrdinalIgnoreCase))
+            {
+                SendError(player, "Use /unpause to vote or /adminunpause if you are an admin/mod.");
                 return false;
             }
 

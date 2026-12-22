@@ -6,7 +6,7 @@
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <Version>1.4.2</Version>
+    <Version>1.4.3</Version>
     <PackageId>OPLServerBanners</PackageId>
     <Authors>GWA</Authors>
     <Company>GWA</Company>

@@ -51,11 +51,15 @@ namespace UnityEngine
             Scene.OfType<T>().FirstOrDefault(value => value);
         public static T? FindAnyObjectByType<T>() where T : Object => FindFirstObjectByType<T>();
     }
-    public readonly record struct Vector3(float x, float y, float z);
+    public readonly record struct Vector3(float x, float y, float z)
+    {
+        public static Vector3 zero => default;
+    }
     public enum RigidbodyConstraints { None = 0, FreezeRotation = 112, FreezeAll = 126 }
     public class Rigidbody : Object
     {
         public RigidbodyConstraints constraints;
+        public Vector3 position;
         public Vector3 linearVelocity;
         public Vector3 angularVelocity;
     }
@@ -103,6 +107,11 @@ public class Stick : UnityEngine.Object
 {
     public Player Player = null!;
     public UnityEngine.Rigidbody Rigidbody = new();
+    public void FixedUpdate()
+    {
+        if (HarmonyLib.Harmony.RunPrefix(typeof(Stick), nameof(FixedUpdate)))
+            Rigidbody.position = new UnityEngine.Vector3(99, 0, 0);
+    }
 }
 public class Puck : UnityEngine.Object
 {

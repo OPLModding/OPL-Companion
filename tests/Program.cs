@@ -61,11 +61,14 @@ var tests = new (string Name, Action Run)[]
         foreach (var body in bodies)
         {
             Check(body.constraints == RigidbodyConstraints.FreezeAll, "Body not frozen");
+            Check(body.linearVelocity == default && body.angularVelocity == default, "Frozen object still sends momentum");
             body.linearVelocity = default;
             body.angularVelocity = default;
         }
         game.Router.Route(skater, "/resume", Array.Empty<string>());
-        Check(game.Votes.Proposal != null && game.Votes.Votes.Count == 1, "/resume did not create vote");
+        Check(game.Votes.Proposal == null && !game.Clock.IsTicking, "Old /resume command bypassed pause");
+        game.Router.Route(skater, "/unpause", Array.Empty<string>());
+        Check(game.Votes.Proposal != null && game.Votes.Votes.Count == 1, "/unpause did not create vote");
         Check(!game.Router.NativeResumeUsed && !game.Clock.IsTicking, "Vote request bypassed emergency pause");
         game.Votes.PassVote();
         Check(!game.Clock.IsTicking && GoalieDisconnectPauseServer.IsEmergencyPauseActive, "Vote bypassed countdown");
@@ -89,7 +92,7 @@ var tests = new (string Name, Action Run)[]
         var skater = game.Join(PlayerRole.Attacker);
         var goalie = game.Join(PlayerRole.Goalie);
         game.Disconnect(goalie);
-        game.Router.Route(skater, "/resume", Array.Empty<string>());
+        game.Router.Route(skater, "/unpause", Array.Empty<string>());
         game.Votes.PassVote();
         GoalieDisconnectPauseServer.Tick(DateTime.UtcNow.AddSeconds(4));
         EventManager.Trigger(new ClientDisconnectedFromServer(goalie.OwnerClientId));
@@ -113,9 +116,11 @@ var tests = new (string Name, Action Run)[]
         var player = game.Join(PlayerRole.Attacker);
         game.Disconnect(game.Join(PlayerRole.Goalie));
         game.Router.Route(player, "/adminresume", Array.Empty<string>());
+        Check(GoalieDisconnectPauseServer.IsEmergencyPauseActive && game.Chat.Errors.Last().Contains("/adminunpause"), "Old admin command was not rejected");
+        game.Router.Route(player, "/adminunpause", Array.Empty<string>());
         Check(GoalieDisconnectPauseServer.IsEmergencyPauseActive, "Ordinary player resumed as admin");
         player.IsListedAdmin = true;
-        game.Router.Route(player, "/adresume", Array.Empty<string>());
+        game.Router.Route(player, "/adminunpause", Array.Empty<string>());
         Check(GoalieDisconnectPauseServer.IsEmergencyPauseActive && !game.Clock.IsTicking, "Admin alias bypassed countdown");
         GoalieDisconnectPauseServer.Tick(DateTime.UtcNow.AddSeconds(4));
         Check(!GoalieDisconnectPauseServer.IsEmergencyPauseActive && game.Clock.IsTicking, "Admin alias failed");
@@ -125,7 +130,7 @@ var tests = new (string Name, Action Run)[]
         using var game = new Fixture();
         var voter = game.Join(PlayerRole.Attacker);
         game.Disconnect(game.Join(PlayerRole.Goalie));
-        Check(game.Chat.Messages.Last().Contains("Goalie Disconnected. Vote /resume to unfreeze game"), "Disconnect instruction missing");
+        Check(game.Chat.Messages.Last().Contains("Goalie Disconnected. Vote /unpause to unfreeze game"), "Disconnect instruction missing");
         Check(game.Chat.Messages.Last().Contains("<color=orange><b>OPL Companion</b></color>"), "Disconnect message style missing");
         foreach (var role in new[] { PlayerRole.Attacker, PlayerRole.Goalie })
         {
@@ -133,13 +138,31 @@ var tests = new (string Name, Action Run)[]
             var parts = game.AddPhysics(entrant, notifySpawn: true);
             Check(parts[0].constraints == RigidbodyConstraints.FreezeAll, "Joining body is not frozen at spawn");
             Check(parts[1].constraints == RigidbodyConstraints.FreezeAll, "Joining stick is not frozen at spawn");
+            Check(parts[0].linearVelocity == default && parts[1].linearVelocity == default, "Joining player still sends momentum");
         }
-        game.Router.Route(voter, "/resume", Array.Empty<string>());
+        game.Router.Route(voter, "/unpause", Array.Empty<string>());
         game.Votes.PassVote();
         Check(PlayerRegistry.Bodies.All(body => body.Rigidbody.constraints == RigidbodyConstraints.FreezeAll), "Joining player moved during countdown");
         GoalieDisconnectPauseServer.Tick(DateTime.UtcNow.AddSeconds(4));
         Check(PlayerRegistry.Bodies.All(body => body.Rigidbody.constraints == RigidbodyConstraints.FreezeRotation), "Joining bodies did not unfreeze");
         Check(PlayerRegistry.Sticks.All(stick => stick.Rigidbody.constraints == RigidbodyConstraints.FreezeRotation), "Joining sticks did not unfreeze");
+    }),
+    ("Frozen stick ignores its own motion update until Go", () =>
+    {
+        using var game = new Fixture();
+        var skater = game.Join(PlayerRole.Attacker);
+        var parts = game.AddPhysics(skater);
+        var stick = PlayerRegistry.Sticks.Single();
+        game.Disconnect(game.Join(PlayerRole.Goalie));
+        stick.FixedUpdate();
+        Check(stick.Rigidbody.position == default, "Stick FixedUpdate moved despite FreezeAll");
+        Check(parts[1].linearVelocity == default && parts[1].angularVelocity == default, "Stick still broadcasts old velocity");
+        game.Router.Route(skater, "/unpause", Array.Empty<string>());
+        game.Votes.PassVote();
+        GoalieDisconnectPauseServer.Tick(DateTime.UtcNow.AddSeconds(4));
+        stick.FixedUpdate();
+        Check(stick.Rigidbody.position != default, "Stick update did not restart on Go");
+        Check(parts[1].linearVelocity == Fixture.Linear && parts[1].angularVelocity == Fixture.Angular, "Stick momentum not restored");
     }),
 };
 
